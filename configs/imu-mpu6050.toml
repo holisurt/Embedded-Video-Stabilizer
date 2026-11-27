@@ -1,0 +1,5 @@
+# Candidate overlay. Verify bus, address, and interrupt wiring on the actual board.
+[imu]
+driver = "mpu6050"
+bus = "i2c"
+target_hz = 200

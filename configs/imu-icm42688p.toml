@@ -1,0 +1,5 @@
+# Candidate overlay. Verify controller, chip select, and interrupt wiring on the actual board.
+[imu]
+driver = "icm42688p"
+bus = "spi"
+target_hz = 500

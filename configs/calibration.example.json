@@ -1,0 +1,11 @@
+{
+    "schema_version": 1,
+    "status": "unmeasured",
+    "image_size_px": null,
+    "K": null,
+    "D": null,
+    "R_ci": null,
+    "gyro_bias_rad_s": null,
+    "imu_to_camera_offset_ns": null,
+    "rolling_shutter_readout_ns": null
+}

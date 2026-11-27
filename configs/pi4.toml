@@ -1,0 +1,13 @@
+# Production intent only. Capture format and calibration must be measured.
+[runtime]
+mode = "hardware"
+
+[warp]
+backend = "egl_gles"
+
+[encode]
+backend = "v4l2_m2m"
+
+[calibration]
+file = "configs/calibration.local.json"
+require_measured = true

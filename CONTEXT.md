@@ -1,0 +1,44 @@
+# Project context
+
+## Assignment and team
+
+Embedded Multimedia Systems, Hanoi University of Science and Technology, semester 20261. Project 16 is **Embedded Video Stabilizer**. Team members are Ha Trung Dung, Pham Huy Hoang and Ha Duyen Hung. Submission name is `Project16_EmbeddedVideoStabilizer_HaTrungDung_PhamHuyHoang_HaDuyenHung`.
+
+Ha Duyen Hung operates and purchases hardware, runs physical experiments and approves major decisions. ChatGPT coordinates architecture, planning, audits and reports. Codex implements, tests, maintains the repository and collects evidence. Academic reports and technical material use English, and communication with the operator uses Vietnamese. Project scope is handheld video stabilization.
+
+This baseline uses the D0-INIT-001 handoff. The original context file `Project16_EmbeddedVideoStabilizer_CONTEXT.md` was absent at inspection. The original assignment PDF has not been independently checked. The working requirements are real-time handheld video stabilization using gyro data on a Raspberry Pi 4 or 5, camera and gyroscope or IMU, OpenGL ES, hardware H.264, and camera–IMU timestamp synchronization.
+
+- WP1 aligns gyroscope and video timestamps.
+- WP2 smooths camera motion and warps frames on the GPU.
+- WP3 encodes video and quantitatively compares raw and stabilized video.
+- The minimum rig uses a rigidly attached IMU. Software deliverables include the pipeline, calibration tool and evaluation report. Use both UML and SystemC for academic modeling.
+
+## Schedule and scope
+
+At handoff there were approximately four weeks before submission. The operator intends three focused implementation days after hardware preparation. Day 0 establishes a reproducible baseline. Entry and exit criteria for the provisional sprint are in [ROADMAP.md](ROADMAP.md).
+
+MVP scope includes real camera and gyro acquisition, timestamp alignment, camera/IMU calibration, body-rate quaternion integration, rotation-only compensation, trajectory smoothing, OpenGL ES warping on the Pi, H.264 hardware encoding of processed frames, and reproducible comparison. Follow with preview, stabilization toggle, smoothing control, an OpenCV feature-based baseline, basic performance display and an independent demonstration network. Stretch work is rolling-shutter mesh correction, zero-copy DMA-BUF, adaptive smoothing, dynamic crop, larger resolutions and further multimedia features.
+
+## Host baseline
+
+The operator reported an ASUS TUF Gaming A16, Ubuntu 26.04.1 LTS, x86_64, about 14 GiB RAM and 58 GiB available storage. The reported stack was Python 3.14.4, NumPy 2.3.5, OpenCV 4.10.0, Git 2.53.0, GCC/G++ 15.2.0, CMake 4.2.3, SystemC 3.0.2, FFmpeg 8.0.1, Node 22.22.1 and npm 9.2.0. The historical Codex CLI 0.162.1 is superseded by the Day 0 observed 0.172.0. GitHub CLI is authenticated as holisurt. The shell tools and versions in the handoff report were rechecked during Day 0.
+
+Historical user tests passed synthetic OpenCV/NumPy perspective warping at 1280×720, a five-frame SystemC simulation at 33.333 ms intervals, Codex authentication through ChatGPT, GitHub repo creation and remote setup, and Wi-Fi AP capability detection. The Day 0 handoff provides separate evidence from this run.
+
+The integrated `wlp6s0` adapter advertises AP mode. The external Realtek `wlxccbabdb46ec4` adapter does not advertise it on the current driver. Proposed topology uses external Wi-Fi for upstream Internet and the integrated adapter as a private hotspot for the Pi. Ethernet is a fallback. Actual hotspot association and connectivity are unverified.
+
+## Hardware baseline
+
+The operator has a Raspberry Pi 4, Camera Module 2 marked V2.1, ribbon, 64 GB microSD, USB card reader, case/heatsink and development laptop. Pi board revision and RAM are unknown. The card previously held DietPi. The operator initiated installation of Raspberry Pi OS Lite 64-bit using Raspberry Pi Imager. Successful boot, hostname, username, IP and SSH remain unverified. Previous scans found only the laptop SSH endpoints.
+
+Initial power from laptop USB-A coincided with the red power LED going out while the green activity LED flashed. This is evidence of possible unstable power. Confirm a suitable 5.1 V / 3 A supply before high load. Camera has yet to be installed or tested. Identify the sensor and modes on the Pi. Expect rolling shutter and defer its correction until after the rotation-only MVP.
+
+No IMU has been purchased or tested. MPU6050 GY-521 over I2C is the low-complexity candidate at a provisional 200 Hz. ICM-42688-P over SPI is the alternative at a provisional 500 Hz. Keep both configuration options and implement the selected driver once approved. Jumper wires, an Ethernet cable, a rigid mount and a printed chessboard are missing or unconfirmed.
+
+## Engineering baseline
+
+Use Python with NumPy/OpenCV for mathematical work, offline processing and calibration. Use Picamera2/libcamera for Pi acquisition, EGL/OpenGL ES for GPU processing, and V4L2 M2M or a verified equivalent for hardware H.264. Use FFmpeg or GStreamer for muxing where justified. Use C/C++ when needed for performance or hardware and C++17 for SystemC. Keep dependencies lightweight. [Architecture](docs/ARCHITECTURE.md) establishes coordinate, quaternion, calibration, dataset and clock conventions.
+
+The initial profiles target 1280×720 at 30 FPS, fixed smoothing with 15 future frames (about 500 ms), crop zoom 1.15 and H.264 at 4 Mbps. Camera format and IMU bus identifiers, address and interrupt configuration await device validation. Queue size, overflow policy and other defaults are engineering choices. Real calibration fields are unset, and platform capabilities are measured separately from configurations. See [decision records](docs/DECISIONS.md) for what is accepted, proposed, pending and superseded.
+
+The private repository is `holisurt/Embedded-Video-Stabilizer` with remote `origin` and intended branch `main`. Before initialization it had no commits or remote refs.

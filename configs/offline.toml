@@ -1,0 +1,4 @@
+# Layer over default.toml for deterministic synthetic checks.
+[runtime]
+mode = "synthetic"
+on_queue_full = "abort"

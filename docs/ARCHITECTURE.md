@@ -1,0 +1,61 @@
+# Architecture and data contracts
+
+```mermaid
+flowchart LR
+    Camera[CameraSource] --> Align
+    IMU[ImuSource] --> Align[Clock alignment and interpolation]
+    Camera --> Recorder[Raw video and metadata recorder]
+    IMU --> Recorder
+    Recorder --> Replay[Offline replay]
+    Replay --> Align
+    Cal[Measured calibration] --> Align
+    Cal --> Pose
+    Align --> Pose[Bias correction and quaternion integration]
+    Pose --> Smooth[Bounded trajectory smoothing]
+    Smooth --> Warp[Homography crop and warp]
+    Cal --> Warp
+    Warp --> Encode[Pixel conversion and hardware H.264]
+    Encode --> Mux[Container muxing]
+    Mux --> Eval[Comparison and metrics]
+    Recorder --> Eval
+```
+
+| Layer | Responsibilities and proposed Python interfaces |
+| --- | --- |
+| Sensor | `CameraSource.frames()` yields frame buffer, ID and original camera timing/exposure metadata. `ImuSource.samples()` yields raw sample ID, angular velocity and timing metadata. Both can feed a loss-accounted dataset recorder. Replay preserves the recorded domains and values. |
+| Processing | Synchronize clocks before time interpolation. Correct gyro bias, rotate into camera axes, integrate pose, smooth the trajectory, plan crop and build the homography. Give the same geometric request to the OpenCV reference and the EGL/GLES backend. |
+| Output | Convert processed frames to the encoder-supported pixel format; give the V4L2 M2M encoder ownership for its buffer lifetime, then mux the bitstream. Metrics, raw/stabilized comparison and optional controls subscribe outside the critical path. |
+
+Interfaces are proposals. Keep host-only runs independent of hardware packages. Pi modules can import Picamera2/libcamera and backend libraries when their modes are selected. EGL must produce a verified OpenGL ES context and hardware renderer. Identify encoder node and driver plus queue format/capabilities before claiming hardware H.264. A camera-to-H.264 test covers the direct capture path only. Test processed frames by checking marker/warp changes after decoding and preserving evidence of their route through the selected hardware device.
+
+## Geometry and quaternion conventions
+
+- Camera axes follow OpenCV. +x points right, +y down, +z forward. Column vectors and right-handed active rotation matrices are used. A matrix labeled `R_ab` maps coordinates from b to a. `R_ci` maps IMU vectors into camera coordinates.
+- Record gyro angular velocity in rad/s. Subtract the gyro bias in IMU coordinates, then compute `omega_c = R_ci @ (omega_i - bias_i)`. Use integer nanoseconds for recorded time and convert the centered interval to seconds for integration.
+- Store scalar-first unit Hamilton quaternions `(w, x, y, z)`. `q` represents world-to-camera `R`, so camera-frame body rate over an interval updates `q_next = delta_q(-omega_c * dt) ⊗ q`. Here `delta_q` is the unit exponential rotation with half-angle components, and the product is left multiplication. Normalize each step and choose `q_next` or its negation so its dot product with the previous stored quaternion is nonnegative. Check this sign and order on known-angle and noncommuting-axis cases before using real data.
+- Let `R_s` be the smoothed world-to-camera rotation. In a shared rectified camera pixel plane, `H = K @ R_s @ R.T @ inverse(K)` maps measured to stabilized homogeneous coordinates. Dehomogenize after transformation. GPU sampling maps output to input with the inverse of the forward crop/warp transform. Define texture origin, texel centers and RGB/YUV conversions explicitly and test against OpenCV.
+- Keep lens distortion handling explicit at the coordinate boundary. Decide whether to rectify first or compose distortion into inverse sampling before applying this model to distorted input. Apply the zoom about the chosen output center and mark samples that fall outside source bounds as black. Expose invalid area to evaluation. Define how smoothing drains the final lookahead window and how tracking handles gaps before using live video.
+
+## Clocks and dataset
+
+Keep each original integer-nanosecond sensor timestamp and its actual clock source. Record nearby host acquisition time and the host clock domain (monotonic or boottime as appropriate), plus exposure duration. Record IMU acquisition time separately from host FIFO read time even when only FIFO read timing is initially available. Describe reconstructed timing and uncertainty. Verify whether the actual camera timestamp identifies exposure start, frame start or another event and document how exposure or row timing affects the comparison.
+
+Map gyro times to the camera reference clock before interpolation. With drift terms initially disabled, use `t_in_camera = t_imu + imu_to_camera_offset_ns` after bringing times onto comparable clock scales and origins. Positive offset puts the sample later numerically on the camera time axis. The synthetic pair `100 ns → 120 ns` implies `+20 ns`; test both signs in Day 1. Retain clock origins and raw times so a future affine drift fit can be anchored at reference times. Interpolation must reject unsupported gaps and avoid extrapolation unless an explicit policy is reviewed.
+
+```text
+data/<session_id>/
+    raw.mp4
+    frames.csv
+    imu.csv
+    calibration.json
+    metadata.json
+```
+
+- `frames.csv` minimum fields are `frame_id,sensor_timestamp_ns,exposure_us`. Add `sensor_clock,host_timestamp_ns,host_clock,status`, and retain mapping from frame ID to container PTS and any capture sequence gaps.
+- `imu.csv` minimum fields are `sample_id,timestamp_ns,gx_rad_s,gy_rad_s,gz_rad_s`. Add `sensor_clock,host_read_timestamp_ns,host_clock,timestamp_quality,loss_count` as applicable. Record original sensor units/register counts when available and store derived values separately.
+- `calibration.json` stores resolution, intrinsics `K`, distortion `D`, `R_ci`, bias vector `gyro_bias_rad_s`, signed `imu_to_camera_offset_ns`, and optional `rolling_shutter_readout_ns`. The example is unset. Synthetic files and measured calibration have distinct status. Real calibration needs provenance and a rig/session association in metadata. Validate physical matrix properties and calibration residuals during the calibration task.
+- `metadata.json` records schema version, session ID, device IDs, active profiles, raw timing semantics, loss counters, tool/Git versions and calibration provenance. Preserve raw measurements and write derived data to outputs or a separate dataset subpath.
+
+## Bounded work and ownership
+
+The provisional frame-queue capacity is 24 and must exceed lookahead. At 30 FPS, 15 future frames add roughly 500 ms before processing and encoding. Queue overflow defaults to dropping the newest frame and logging frame ID and stage loss. Synthetic mode aborts on overflow. Preserve observability even when a buffer is lost. Pass a single owner or explicitly retained reference through each stage and release it after consumer completion. Account for buffers held by the camera driver, processing, and encoder in addition to the application queue. Bound and audit each queue when implementing the pipeline. Start with explicit copies when needed to establish correctness and leave DMA-BUF work for later.

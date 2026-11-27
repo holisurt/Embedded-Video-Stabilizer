@@ -1,0 +1,40 @@
+# Day 0 design targets. A profile is a configuration, not an implemented backend.
+[runtime]
+mode = "offline"
+frame_queue_capacity = 24
+on_queue_full = "drop_newest"
+
+[camera]
+width = 1280
+height = 720
+target_fps = 30
+pixel_format = "unset"
+
+[stabilization]
+motion_model = "rotation_only"
+smoothing = "fixed_lookahead"
+lookahead_frames = 15
+strength = 0.5
+crop_zoom = 1.15
+invalid_region = "black"
+
+[imu]
+driver = "unset"
+bus = "unset"
+target_hz = 0
+device = "unset"
+i2c_address = "unset"
+interrupt = "unset"
+
+[warp]
+backend = "cpu_reference"
+allow_fallback = false
+
+[encode]
+codec = "h264"
+backend = "disabled"
+bitrate_bps = 4000000
+
+[calibration]
+file = "configs/calibration.example.json"
+require_measured = false
