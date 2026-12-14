@@ -19,8 +19,9 @@ from embedded_video_stabilizer.hybrid_runtime import FrameConsumer
 from embedded_video_stabilizer.live import run_live
 from embedded_video_stabilizer.offline import DIAGNOSTIC_HEADER
 from embedded_video_stabilizer.recording import (
-    decode_video, frame_pts_ns, load_replay, profile_git_state, read_json, write_json,
+    frame_pts_ns, load_replay, profile_git_state, read_json, write_json,
 )
+from embedded_video_stabilizer.replay_prefetch import ReplayDecoder
 from embedded_video_stabilizer.stab.orientation import integrate_gyro
 from embedded_video_stabilizer.stab.smoothing import OrientationSmoother, SmoothedOrientation
 from embedded_video_stabilizer.stab.warp import WarpRequest, rotation_warp
@@ -80,7 +81,9 @@ def run_synthetic(
     peak_pending = 0
     consumer = FrameConsumer(target, profile, library=library, backend=backend, hardware_encode=encoded,
                              require_v3d=not allow_host_renderer)
-    with (target / "orientations.csv").open("x", newline="", encoding="utf-8") as ledger, consumer:
+    decoded_budget = capacity - (1 if geometry_only else config["lookahead_frames"] + 1) - 1
+    decoder = ReplayDecoder(dataset / "raw.mp4", size, fps=fps, capacity=decoded_budget)
+    with (target / "orientations.csv").open("x", newline="", encoding="utf-8") as ledger, consumer, decoder:
         writer = csv.writer(ledger)
         writer.writerow(DIAGNOSTIC_HEADER)
 
@@ -90,13 +93,14 @@ def run_synthetic(
                 raise RuntimeError("Synthetic replay frame/pose lineage differs")
             timestamp = replay.frame_timestamps_ns[fid]
             request = rotation_warp(replay.calibration, pose.measured, pose.smoothed, zoom=config["crop_zoom"])
-            fraction = consumer.emit(frame, frame_id=fid, sensor_ns=timestamp, request=request,
-                                     measure_mask=True, phase=phase)
+            fraction = consumer.emit(frame.pixels, frame_id=fid, sensor_ns=timestamp, request=request,
+                                     measure_mask=True, phase=phase, decode_ns=frame.decode_ns,
+                                     input_conversion_ns=frame.convert_ns)
             writer.writerow((fid, timestamp, frame_pts_ns(fid, fps), *pose.measured, *pose.smoothed, fraction))
 
         begin = perf_counter()
         for fid, (frame, timestamp) in enumerate(zip_longest(
-            decode_video(dataset / "raw.mp4", fps, size), replay.frame_timestamps_ns,
+            decoder, replay.frame_timestamps_ns,
         )):
             if stop.is_set():
                 break
@@ -104,14 +108,14 @@ def run_synthetic(
                 raise ValueError("Decoded frame count differs from synthetic sensor lineage")
             if paced:
                 sleep(max(0, begin + fid/fps - perf_counter()))
-            bgrx = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
             if geometry_only:
-                consumer.emit(bgrx, frame_id=fid, sensor_ns=timestamp, request=diagnostic, measure_mask=True)
+                consumer.emit(frame.pixels, frame_id=fid, sensor_ns=timestamp, request=diagnostic, measure_mask=True,
+                              decode_ns=frame.decode_ns, input_conversion_ns=frame.convert_ns)
                 peak_pending = 1
                 continue
             if len(pending) >= capacity:
                 raise RuntimeError("Synthetic lookahead queue overflow")
-            pending.append((fid, bgrx))
+            pending.append((fid, frame))
             peak_pending = max(peak_pending, len(pending))
             result = smoother.push(poses.quaternions[fid])
             if result is not None:
@@ -136,6 +140,7 @@ def run_synthetic(
         "session_id": replay.metadata["session_id"], "workload": "diagnostic" if geometry_only else "stabilization",
         "input_frames": frames, "emitted_frames": consumer.processed, "dropped_frames": 0,
         "rejected_frames": 0, "unread_after_stop": frames-consumer.processed, "peak_pending_frames": peak_pending,
+        "replay_prefetch_capacity": decoder.capacity, "replay_prefetch_observed_peak": decoder.peak,
         "paced": paced, "initialization_s": begin-(clock.started_ns/1e9),
         "lookahead_frames": 0 if geometry_only else config["lookahead_frames"],
         "lookahead_ms": 0 if geometry_only else config["lookahead_frames"]*1000/fps,

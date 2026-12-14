@@ -31,5 +31,8 @@ class HybridBridgeTest(unittest.TestCase):
             )
             self.assertEqual(report["emitted_frames"], 30)
             self.assertEqual(report["peak_pending_frames"], 16)
+            self.assertEqual(report["replay_prefetch_capacity"], 7)
+            self.assertLessEqual(report["replay_prefetch_observed_peak"], 7)
+            self.assertIsNotNone(report["output"]["stages"]["decode_ns"])
             self.assertEqual(report["output"]["drain_frames"], 15)
             self.assertEqual([int(row["frame_id"]) for row in rows(output / "orientations.csv")], list(range(30)))

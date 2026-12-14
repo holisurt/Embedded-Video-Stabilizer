@@ -18,7 +18,7 @@ from embedded_video_stabilizer.ui import ProcessedPreview, paint_label
 
 FRAME_FIELDS = (
     "frame_id", "sensor_timestamp_ns", "output_index", "container_pts_ns", "phase", "queue_wait_ns",
-    "warp_ns", "upload_submit_ns", "draw_submit_ns", "readback_ns", "conversion_ns",
+    "decode_ns", "input_conversion_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns", "readback_ns", "conversion_ns",
     "submission_ns", "after_processing_ns", "host_transport_ns", "invalid_fraction",
 )
 
@@ -70,7 +70,7 @@ class FrameConsumer:
     def emit(
         self, frame: np.ndarray, *, frame_id: int, sensor_ns: int, request: WarpRequest | None = None,
         observed_ns: int | None = None, label: str | None = None, measure_mask: bool = False,
-        phase: str = "steady",
+        phase: str = "steady", decode_ns: int | None = None, input_conversion_ns: int | None = None,
     ) -> float | None:
         record = {"frame_id": frame_id, "sensor_timestamp_ns": sensor_ns,
                   "output_index": self.processed, "phase": phase}
@@ -99,6 +99,7 @@ class FrameConsumer:
         else:
             output = frame
         record["warp_ns"] = perf_counter_ns() - started
+        record.update(decode_ns=decode_ns, input_conversion_ns=input_conversion_ns)
         record["invalid_fraction"] = invalid_fraction
         if label and (self.encoder or self.preview):
             paint_label(output, label)
@@ -123,7 +124,7 @@ class FrameConsumer:
 
     def summary(self) -> dict:
         records = list(rows(self.target / "pipeline_frames.csv"))
-        stage_names = ("queue_wait_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns",
+        stage_names = ("queue_wait_ns", "decode_ns", "input_conversion_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns",
                        "readback_ns", "conversion_ns", "submission_ns", "host_transport_ns")
         stages = {stage: percentiles_ns(int(row[stage]) for row in records if row[stage])
                   for stage in stage_names}
