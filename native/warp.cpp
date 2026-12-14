@@ -1,0 +1,303 @@
+#include "warp.h"
+#include "embedded.hpp"
+
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <GLES3/gl3.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <limits>
+#include <memory>
+#include <stdexcept>
+#include <string>
+#include <thread>
+
+struct evs_warp {
+    EGLDisplay display = EGL_NO_DISPLAY;
+    EGLSurface surface = EGL_NO_SURFACE;
+    EGLContext context = EGL_NO_CONTEXT;
+    GLuint source = 0, target = 0, framebuffer = 0, program = 0;
+    GLint transform = -1;
+    int width = 0, height = 0;
+    std::thread::id owner = std::this_thread::get_id();
+    std::string renderer;
+    std::string graphics_info;
+    bool current = false;
+
+    ~evs_warp() {
+        if (current) {
+            glDeleteProgram(program);
+            glDeleteFramebuffers(1, &framebuffer);
+            glDeleteTextures(1, &source);
+            glDeleteTextures(1, &target);
+            eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT);
+        }
+        if (context != EGL_NO_CONTEXT) {
+            eglDestroyContext(display, context);
+        }
+        if (surface != EGL_NO_SURFACE) {
+            eglDestroySurface(display, surface);
+        }
+        if (display != EGL_NO_DISPLAY) {
+            eglTerminate(display);
+        }
+        eglReleaseThread();
+    }
+};
+
+namespace {
+
+std::atomic_bool in_use{false};
+
+constexpr char vertex_src[] = R"GLSL(#version 300 es
+void main() {
+    vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2);
+    gl_Position = vec4(2.0*p - 1.0, 0.0, 1.0);
+}
+)GLSL";
+
+int fail(int code, char *error, size_t count, const char *message) {
+    if (error && count) {
+        std::snprintf(error, count, "%s", message);
+    }
+    return code;
+}
+
+using Clock = std::chrono::steady_clock;
+
+uint64_t elapsed(Clock::time_point start, Clock::time_point end) {
+    return static_cast<uint64_t>(std::chrono::duration_cast<std::chrono::nanoseconds>(end - start).count());
+}
+
+GLuint compile(GLenum type, const char *text) {
+    const GLuint shader = glCreateShader(type);
+    glShaderSource(shader, 1, &text, nullptr);
+    glCompileShader(shader);
+    GLint ok = GL_FALSE;
+    glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        char log[1024]{};
+        glGetShaderInfoLog(shader, sizeof(log), nullptr, log);
+        glDeleteShader(shader);
+        throw std::runtime_error(log);
+    }
+    return shader;
+}
+
+void init_program(evs_warp &ctx) {
+    const GLuint vert = compile(GL_VERTEX_SHADER, vertex_src);
+    GLuint frag = 0;
+    try {
+        frag = compile(GL_FRAGMENT_SHADER, warp_fragment);
+    } catch (...) {
+        glDeleteShader(vert);
+        throw;
+    }
+    ctx.program = glCreateProgram();
+    glAttachShader(ctx.program, vert);
+    glAttachShader(ctx.program, frag);
+    glLinkProgram(ctx.program);
+    glDeleteShader(vert);
+    glDeleteShader(frag);
+    GLint linked = 0;
+    glGetProgramiv(ctx.program, GL_LINK_STATUS, &linked);
+    if (!linked) {
+        char log[1024]{};
+        glGetProgramInfoLog(ctx.program, sizeof(log), nullptr, log);
+        throw std::runtime_error(log);
+    }
+    glUseProgram(ctx.program);
+    ctx.transform = glGetUniformLocation(ctx.program, "output_to_source");
+    glUniform1i(glGetUniformLocation(ctx.program, "frame_texture"), 0);
+    glUniform2f(glGetUniformLocation(ctx.program, "image_size"),
+                static_cast<float>(ctx.width), static_cast<float>(ctx.height));
+}
+
+void init_texture(GLuint &texture, int width, int height) {
+    glGenTextures(1, &texture);
+    glBindTexture(GL_TEXTURE_2D, texture);
+    glTexStorage2D(GL_TEXTURE_2D, 1, GL_RGBA8, width, height);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+}
+
+bool init_egl(evs_warp &ctx) {
+    ctx.display = eglGetPlatformDisplay(EGL_PLATFORM_SURFACELESS_MESA, EGL_DEFAULT_DISPLAY, nullptr);
+    if (ctx.display == EGL_NO_DISPLAY || !eglInitialize(ctx.display, nullptr, nullptr)
+        || !eglBindAPI(EGL_OPENGL_ES_API)) {
+        return false;
+    }
+    const EGLint config_attrs[] = {
+        EGL_RENDERABLE_TYPE, EGL_OPENGL_ES3_BIT, EGL_SURFACE_TYPE, EGL_PBUFFER_BIT,
+        EGL_RED_SIZE, 8, EGL_GREEN_SIZE, 8, EGL_BLUE_SIZE, 8, EGL_ALPHA_SIZE, 8, EGL_NONE,
+    };
+    const EGLint context_attrs[] = {EGL_CONTEXT_CLIENT_VERSION, 3, EGL_NONE};
+    const EGLint surface_attrs[] = {EGL_WIDTH, 1, EGL_HEIGHT, 1, EGL_NONE};
+    EGLConfig config{};
+    EGLint count = 0;
+    if (!eglChooseConfig(ctx.display, config_attrs, &config, 1, &count) || count != 1) {
+        return false;
+    }
+    ctx.surface = eglCreatePbufferSurface(ctx.display, config, surface_attrs);
+    ctx.context = eglCreateContext(ctx.display, config, EGL_NO_CONTEXT, context_attrs);
+    if (ctx.surface == EGL_NO_SURFACE || ctx.context == EGL_NO_CONTEXT) {
+        return false;
+    }
+    ctx.current = eglMakeCurrent(ctx.display, ctx.surface, ctx.surface, ctx.context) == EGL_TRUE;
+    return ctx.current;
+}
+
+bool valid_plane(int width, int height, int stride, size_t length) {
+    const auto row_bytes = static_cast<size_t>(width) * 4;
+    if (stride < 0 || stride % 4 || static_cast<size_t>(stride) < row_bytes) {
+        return false;
+    }
+    return length >= static_cast<size_t>(height - 1) * static_cast<size_t>(stride) + row_bytes;
+}
+
+bool matrix_columns(const double *m, GLfloat *columns) {
+    if (!std::all_of(m, m + 9, [](double v) { return std::isfinite(v); })) {
+        return false;
+    }
+    double scale = 0;
+    for (int i = 0; i < 9; ++i) {
+        scale = std::max(scale, std::abs(m[i]));
+    }
+    if (scale == 0) {
+        return false;
+    }
+    double a[9]{};
+    for (int i = 0; i < 9; ++i) {
+        a[i] = m[i] / scale;
+        columns[(i % 3)*3 + i/3] = static_cast<GLfloat>(a[i]);
+    }
+    const double determinant = a[0]*(a[4]*a[8] - a[5]*a[7])
+        - a[1]*(a[3]*a[8] - a[5]*a[6]) + a[2]*(a[3]*a[7] - a[4]*a[6]);
+    if (std::abs(determinant) <= std::numeric_limits<double>::epsilon()) {
+        return false;
+    }
+    // Keep the usual pixel-scale affine coefficients intact so exact integer
+    // translations also remain exactly representable in the shader.
+    if (scale < 1e6 && scale > 1e-6) {
+        for (int i = 0; i < 9; ++i) {
+            columns[(i % 3)*3 + i/3] = static_cast<GLfloat>(m[i]);
+        }
+    }
+    return true;
+}
+
+}  // namespace
+
+extern "C" int evs_create(int width, int height, int require_v3d, evs_warp **out,
+                          char *error, size_t size) {
+    if (!out || width <= 0 || height <= 0 || (require_v3d != 0 && require_v3d != 1)) {
+        return fail(EVS_INVALID, error, size, "Invalid context dimensions or policy");
+    }
+    *out = nullptr;
+    if (in_use.exchange(true)) {
+        return fail(EVS_INVALID, error, size, "The process already owns a warp context");
+    }
+    // Release the process lease only after any failed context has been destroyed.
+    struct Lease {
+        bool transferred = false;
+        ~Lease() { if (!transferred) { in_use = false; } }
+    } lease;
+    try {
+        auto ctx = std::make_unique<evs_warp>();
+        ctx->width = width;
+        ctx->height = height;
+        if (!init_egl(*ctx)) {
+            char message[100]{};
+            std::snprintf(message, sizeof(message), "Surfaceless EGL/GLES3 setup failed (0x%x)", eglGetError());
+            return fail(EVS_EGL, error, size, message);
+        }
+        const auto *renderer = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+        if (!renderer || (require_v3d && !std::strstr(renderer, "V3D"))) {
+            return fail(EVS_RENDERER, error, size, renderer ? renderer : "No GLES renderer");
+        }
+        ctx->renderer = renderer;
+        const auto *egl_version = eglQueryString(ctx->display, EGL_VERSION);
+        const auto *gl_version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+        if (!egl_version || !gl_version) {
+            return fail(EVS_GL, error, size, "Graphics context did not report version strings");
+        }
+        ctx->graphics_info = std::string("EGL ") + egl_version + " / " + gl_version;
+        GLint maximum = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maximum);
+        if (width > maximum || height > maximum) {
+            return fail(EVS_INVALID, error, size, "Frame exceeds GLES texture limit");
+        }
+        init_program(*ctx);
+        glActiveTexture(GL_TEXTURE0);
+        init_texture(ctx->source, width, height);
+        init_texture(ctx->target, width, height);
+        glGenFramebuffers(1, &ctx->framebuffer);
+        glBindFramebuffer(GL_FRAMEBUFFER, ctx->framebuffer);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ctx->target, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || glGetError()) {
+            return fail(EVS_GL, error, size, "Failed to allocate GLES textures or complete framebuffer");
+        }
+        glViewport(0, 0, width, height);
+        glDisable(GL_DITHER);
+        glBindTexture(GL_TEXTURE_2D, ctx->source);
+        *out = ctx.release();
+        lease.transferred = true;
+        return EVS_OK;
+    } catch (const std::exception &exception) {
+        return fail(EVS_GL, error, size, exception.what());
+    }
+}
+
+extern "C" const char *evs_renderer(const evs_warp *ctx) {
+    return ctx ? ctx->renderer.c_str() : nullptr;
+}
+
+extern "C" const char *evs_graphics_info(const evs_warp *ctx) {
+    return ctx ? ctx->graphics_info.c_str() : nullptr;
+}
+
+extern "C" int evs_destroy(evs_warp *ctx) {
+    if (!ctx || ctx->owner != std::this_thread::get_id()) {
+        return EVS_INVALID;
+    }
+    delete ctx;
+    in_use = false;
+    return EVS_OK;
+}
+
+extern "C" int evs_process(evs_warp *ctx, uint64_t id, int input_format, const uint8_t *input,
+                           size_t input_len, int input_stride, int output_format, uint8_t *output,
+                           size_t output_len, int output_stride, const double *matrix, evs_timing *timing,
+                           char *error, size_t size) {
+    GLfloat columns[9]{};
+    if (!ctx || ctx->owner != std::this_thread::get_id() || !input || !output || !matrix || !timing
+        || (input_format != EVS_BGRX8888 && input_format != EVS_BGRA8888)
+        || output_format != EVS_BGRA8888 || !valid_plane(ctx->width, ctx->height, input_stride, input_len)
+        || !valid_plane(ctx->width, ctx->height, output_stride, output_len) || !matrix_columns(matrix, columns)) {
+        return fail(EVS_INVALID, error, size, "Invalid frame plane, homography, format or owner thread");
+    }
+    const auto start = Clock::now();
+    glPixelStorei(GL_UNPACK_ROW_LENGTH, input_stride/4);
+    glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, input);
+    const auto uploaded = Clock::now();
+    glUniformMatrix3fv(ctx->transform, 1, GL_FALSE, columns);
+    glDrawArrays(GL_TRIANGLES, 0, 3);
+    const auto submitted = Clock::now();
+    glPixelStorei(GL_PACK_ROW_LENGTH, output_stride/4);
+    glReadPixels(0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, output);
+    const auto read = Clock::now();
+    if (const auto code = glGetError(); code != GL_NO_ERROR) {
+        char message[100]{};
+        std::snprintf(message, sizeof(message), "GLES frame processing error (0x%x)", code);
+        return fail(EVS_GL, error, size, message);
+    }
+    *timing = {id, elapsed(start, uploaded), elapsed(uploaded, submitted), elapsed(submitted, read)};
+    return EVS_OK;
+}

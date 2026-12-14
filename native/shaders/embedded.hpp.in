@@ -1,0 +1,2 @@
+#pragma once
+inline constexpr char warp_fragment[] = R"GLSL(@WARP_FRAGMENT@)GLSL";
