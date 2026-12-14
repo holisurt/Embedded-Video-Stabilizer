@@ -10,7 +10,7 @@ from time import sleep
 from embedded_video_stabilizer.capture import CameraSource, CameraFrame, boottime_ns
 from embedded_video_stabilizer.hybrid_runtime import FrameConsumer
 from embedded_video_stabilizer.imu import IMU_GAP_NS
-from embedded_video_stabilizer.imu.live_capture import ProcessImu, gc_trace, logged_imu, startup_bias
+from embedded_video_stabilizer.imu.live_capture import gc_trace, logged_imu, startup_bias
 from embedded_video_stabilizer.recording import rows
 from embedded_video_stabilizer.stab.warp import WarpRequest
 from embedded_video_stabilizer.telemetry import WorkloadClock, intervals, percentiles_ns
@@ -22,8 +22,13 @@ def summarize_imu_csv(path: Path, active_start: int, active_end: int) -> dict:
     timestamps = []
     read_times = []
     drops = missing_ids = starts_after_gap = 0
+    logged = total_drops = log_id_mismatches = 0
     previous_id = None
     for row in rows(path):
+        if row.get("sample_id") and int(row["sample_id"]) != logged:
+            log_id_mismatches += 1
+        logged += 1
+        total_drops += row["status"] != "queued"
         observed = int(row["ready_ns"])
         if active_start <= observed <= active_end:
             if timestamps and observed-timestamps[-1] >= IMU_GAP_NS:
@@ -43,6 +48,9 @@ def summarize_imu_csv(path: Path, active_start: int, active_end: int) -> dict:
         **timing,
         "read_time": percentiles_ns(read_times),
         "active_queue_drops": drops,
+        "total_logged_samples": logged,
+        "total_logged_queue_drops": total_drops,
+        "logged_id_mismatches": log_id_mismatches,
         "missing_logged_sample_ids": missing_ids,
         "intervals_at_or_over_10ms": starts_after_gap,
         "continuous_observation": len(timestamps) >= 2 and not (
@@ -76,10 +84,7 @@ def run_live(
     consumer = None
     imu = None
     active_start = boottime_ns()
-    imu_backend = os.environ.get("EVS_IMU_WORKER", "thread")
-    if imu_backend not in ("thread", "process"):
-        raise ValueError("EVS_IMU_WORKER must be thread or process")
-    imu_csv_mode = os.environ.get("EVS_IMU_CSV", "inline")
+    imu_csv_mode = os.environ.get("EVS_IMU_CSV", "batch")
     if imu_csv_mode not in ("inline", "batch"):
         raise ValueError("EVS_IMU_CSV must be inline or batch")
     batch = imu_csv_mode == "batch"
@@ -93,12 +98,8 @@ def run_live(
         stack.enter_context(gc_trace(target / "timing_gc.csv", timing))
         if sensors != "camera":
             settings = config["imu"]
-            if imu_backend == "process":
-                imu = stack.enter_context(ProcessImu(target, settings, timing, batch))
-                bias_info = imu.bias
-            else:
-                imu = stack.enter_context(logged_imu(target, settings, timing, batch))
-                bias_info = startup_bias(imu, stop, target.name)
+            imu = stack.enter_context(logged_imu(target, settings, timing, batch))
+            bias_info = startup_bias(imu, stop, target.name)
         if sensors != "imu" and not stop.is_set():
             sensor_file = stack.enter_context((target / "camera.csv").open("x", newline="", encoding="utf-8"))
             camera_csv = csv.writer(sensor_file)
@@ -117,12 +118,9 @@ def run_live(
                 if stop.is_set():
                     camera.finished.set()
                 if imu:
-                    if imu_backend == "process":
-                        imu.check()
-                    else:
-                        imu.drain_pending()
-                        if imu.error is not None:
-                            raise RuntimeError("Concurrent IMU capture failed") from imu.error
+                    imu.drain_pending()
+                    if imu.error is not None:
+                        raise RuntimeError("Concurrent IMU capture failed") from imu.error
                 if overload_ms:
                     sleep(overload_ms/1000)
                 consumer.emit(frame.pixels, frame_id=frame.frame_id, sensor_ns=frame.sensor_timestamp_ns,
@@ -132,13 +130,9 @@ def run_live(
             active_start = boottime_ns()
             deadline = active_start + duration_s*1_000_000_000
             while not stop.is_set() and boottime_ns() < deadline:
-                if imu_backend == "process":
-                    imu.check()
-                    stop.wait(0.02)
-                else:
-                    imu.get()
+                imu.get()
         active_end = boottime_ns()
-        if imu and imu_backend == "thread" and imu.error is not None:
+        if imu and imu.error is not None:
             raise RuntimeError("IMU capture failed") from imu.error
     elapsed = clock.summary()
     cam_metrics = None
@@ -168,12 +162,15 @@ def run_live(
     if imu:
         imu_metrics = {
             **summarize_imu_csv(target / "imu.csv", active_start, active_end),
-            "worker": imu_backend, "detailed_timing": timing, "csv_mode": imu_csv_mode,
+            "worker": "thread", "detailed_timing": timing, "csv_mode": imu_csv_mode,
             "observed_queue_high_water": imu.peak, "queue_drops_total_including_warmup": imu.dropped,
             "bias_estimate": bias_info, "acquisition_clock": "CLOCK_BOOTTIME",
             "estimated_sample_event": "host observation of data-ready; physical sample time unobserved",
             "register_counts_columns": "ax,ay,az,temp,gx,gy,gz (signed big-endian 16 bit)",
         }
+        if (imu_metrics["total_logged_samples"] != imu.captured
+                or imu_metrics["total_logged_queue_drops"] != imu.dropped or imu_metrics["logged_id_mismatches"]):
+            raise RuntimeError("IMU recorder counters differ from the completed CSV")
     output = consumer.summary() if consumer else None
     thermal = elapsed["pi_end"]["throttled"]
     accounted = not camera or camera.captured == camera.dropped + consumer.processed

@@ -203,18 +203,6 @@ class RuntimeHardeningTest(TestCase):
         self.assertEqual(info["missing_logged_sample_ids"], 1)
         self.assertFalse(info["continuous_observation"])
 
-    def test_isolated_imu_reports_startup_error_and_closes_child(self):
-        from embedded_video_stabilizer.imu.live_capture import ProcessImu
-
-        with TemporaryDirectory() as temporary:
-            recorder = ProcessImu(Path(temporary), {"driver": "fixture-invalid"}, timing=False)
-            with self.assertRaisesRegex(RuntimeError, "requires the selected MPU6050"):
-                with recorder:
-                    self.fail("invalid hardware configuration started the recorder")
-            self.assertTrue(recorder.channel.closed)
-            with self.assertRaisesRegex(ValueError, "closed"):
-                recorder.child.is_alive()
-
     def test_batched_csv_preserves_order_final_partial_batch_and_errors(self):
         from embedded_video_stabilizer.imu.live_capture import BATCH_ROWS, observation_writer
         from unittest.mock import Mock
@@ -232,3 +220,36 @@ class RuntimeHardeningTest(TestCase):
         with self.assertRaisesRegex(RuntimeError, "CSV writer failed"):
             with observation_writer(writer, True) as enqueue:
                 enqueue((0,))
+
+    def test_batched_csv_isolates_stalled_writer_and_fails_on_full_backlog(self):
+        from threading import Event
+        from unittest.mock import Mock
+        from embedded_video_stabilizer.imu.live_capture import observation_writer
+
+        entered, release = Event(), Event()
+        writer = Mock()
+        seen = []
+
+        def blocked(rows):
+            entered.set()
+            if not release.wait(2):
+                raise TimeoutError("test did not release writer")
+            seen.extend(rows)
+
+        writer.writerows.side_effect = blocked
+        with patch("embedded_video_stabilizer.imu.live_capture.BATCH_ROWS", 2), patch(
+            "embedded_video_stabilizer.imu.live_capture.BATCH_CAPACITY", 1
+        ), observation_writer(writer, True) as enqueue:
+            try:
+                enqueue((0,))
+                enqueue((1,))
+                self.assertTrue(entered.wait(1))
+                enqueue((2,))
+                enqueue((3,))
+                enqueue((4,))
+                with self.assertRaisesRegex(RuntimeError, "fixed capacity"):
+                    enqueue((5,))
+                self.assertEqual(seen, [])
+            finally:
+                release.set()
+        self.assertEqual(seen, [(i,) for i in range(6)])

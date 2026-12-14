@@ -1,13 +1,10 @@
-"""Shared stationary startup and an isolated-process diagnostic acquisition option."""
+"""Stationary startup and bounded, asynchronous IMU CSV recording."""
 
 from contextlib import contextmanager
 import csv
 import gc
-from multiprocessing import get_context
 from pathlib import Path
 from queue import Full, Queue
-import signal
-from sys import exc_info
 from threading import Thread
 from time import monotonic
 
@@ -132,82 +129,3 @@ def startup_bias(imu, stop, label: str) -> dict | None:
     bias = stationary_bias(window, provenance=f"stationary startup window for {label}")
     return {"gyro_bias_rad_s": bias.omega_rad_s, "provenance": bias.provenance,
             "first_sample_id": window[0].sample_id, "last_sample_id": window[-1].sample_id}
-
-
-def _capture_process(target, settings, timing, batch, stop, channel):
-    # The parent coordinates SIGINT and bounded shutdown.
-    signal.signal(signal.SIGINT, signal.SIG_IGN)
-    try:
-        with gc_trace(target / "timing_imu_gc.csv", timing), logged_imu(target, settings, timing, batch) as source:
-            channel.send(("bias", startup_bias(source, stop, target.name)))
-            while not stop.is_set():
-                source.get()
-        if source.error is not None:
-            raise RuntimeError("IMU acquisition failed") from source.error
-        channel.send(("counts", (source.captured, source.dropped, source.peak)))
-    except Exception as error:
-        channel.send(("error", f"{error}: {error.__cause__}" if error.__cause__ else str(error)))
-    finally:
-        channel.close()
-
-
-class ProcessImu:
-    """Pre-rig recorder. Only status crosses the pipe; measurement rows stay in the child."""
-
-    def __init__(self, target: Path, settings: dict, timing: bool, batch: bool = False):
-        context = get_context("spawn")
-        self.channel, self.sender = context.Pipe(duplex=False)
-        self.stop = context.Event()
-        self.child = context.Process(target=_capture_process,
-                                     args=(target, settings, timing, batch, self.stop, self.sender),
-                                     name="evs-imu-recorder")
-        self.bias = None
-        self.captured = self.dropped = self.peak = 0
-
-    def _receive(self):
-        try:
-            kind, payload = self.channel.recv()
-        except EOFError as error:
-            raise RuntimeError(f"IMU recorder stopped unexpectedly ({self.child.exitcode})") from error
-        if kind == "error":
-            raise RuntimeError(f"IMU recorder failed: {payload}")
-        if kind == "bias":
-            self.bias = payload
-        if kind == "counts":
-            self.captured, self.dropped, self.peak = payload
-        return kind
-
-    def __enter__(self):
-        try:
-            self.child.start()
-            self.sender.close()
-            if not self.channel.poll(8) or self._receive() != "bias":
-                raise TimeoutError("IMU recorder startup acknowledgement timed out")
-            return self
-        except BaseException:
-            self.__exit__(*exc_info())
-            raise
-
-    def check(self):
-        if self.channel.poll() or not self.child.is_alive():
-            self._receive()
-
-    def __exit__(self, error_type, *_exc):
-        try:
-            if self.child.pid is not None:
-                self.stop.set()
-                self.child.join(4)
-                if self.child.is_alive():
-                    self.child.terminate()
-                    self.child.join(2)
-                    if self.child.is_alive():
-                        self.child.kill()
-                        self.child.join(2)
-                    if error_type is None:
-                        raise TimeoutError("IMU recorder failed to stop")
-                elif error_type is None and (self.child.exitcode != 0 or self._receive() != "counts"):
-                    raise RuntimeError("IMU recorder exited without final accounting")
-        finally:
-            self.channel.close()
-            self.sender.close()
-            self.child.close()
