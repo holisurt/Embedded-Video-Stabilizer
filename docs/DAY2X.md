@@ -1,6 +1,6 @@
 # Day 2+ audit, performance and reliability reproduction
 
-The Day 2 defaults and calibration boundary are preserved. Pi diagnostic and replay use a compiled native C++17/GLES backend and the verified H.264 device. The only retained performance option is explicit libyuv I420 conversion against the Pi's installed `libyuv.so.0`. OpenCV remains the default for compatibility. The direct client readback remains the release path. PBO modes are opt-in separate experiment builds and must not be mistaken for the validated path.
+The Day 2 defaults and calibration boundary are preserved. Pi diagnostic and replay use a compiled native C++17/GLES backend and the verified H.264 device. The retained performance option is explicit libyuv I420 conversion against the Pi's installed `libyuv.so.0`. OpenCV remains the default. Direct client readback remains the release path. PBO modes are available through a separate experiment build.
 
 ## Host regression and evidence
 
@@ -29,7 +29,7 @@ python3 scripts/reliability_pi_day2x.py sustain outputs/soak-720 --seconds 900
 ./scripts/benchmark_pi_day2.sh comparison-30 30
 ```
 
-The watchdog monitors beginning and current thermal flags, newly latched bits, temperature, reserve space and Python/child RSS at five-second intervals. The project stop threshold is 75 °C. It sends SIGINT to the workload and escalates only to its own process group if teardown exceeds the deadline. Keep camera and independent IMU stationary during startup bias checks. A deliberate overload is part of the short suite and expects accounted drop-newest outcomes. Use fresh output paths. The long suite times post-run video verification separately from the capture workload. Per-frame hardware encode completion is not exposed; the aggregate cadence comes from observed FFmpeg progress. Physical HDMI is intentionally absent.
+The watchdog monitors beginning and current thermal flags, newly latched bits, temperature, reserve space and Python/child RSS at five-second intervals. The project stop threshold is 75 °C. It sends SIGINT to the workload and escalates only to its own process group if teardown exceeds the deadline. Keep camera and independent IMU stationary during startup bias checks. A deliberate overload is part of the short suite and expects accounted drop-newest outcomes. Use fresh output paths. The long suite times post-run video verification separately from the capture workload. FFprobe checks stream metadata. The final FFmpeg progress record supplies the count from the strict passthrough decode. The reported live encoder cadence comes from aggregate FFmpeg observations. Per-frame hardware encode completion is unavailable. Physical HDMI is intentionally absent.
 
 To repeat A/B trials, use the reviewed same-source five-second 720p synthetic dataset and `./scripts/experiment_pi_day2x.sh <dataset> <fresh-output>`. Thermal, stride, mask, quality and codec checks apply to any candidate. With the separate `EVS_PBO_EXPERIMENT` build, `scripts/probe_day2x_readback.py` can test a bounded FIFO ring. The optional `--timer-only` probe uses TIME_ELAPSED_EXT around a draw, separates client readback and discards unavailable or disjoint results. [Khronos query specification](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_disjoint_timer_query.txt)
 

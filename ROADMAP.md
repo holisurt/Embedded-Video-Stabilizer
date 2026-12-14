@@ -11,4 +11,4 @@ Day 0 host and hardware component baselines are recorded. Host algorithm work ca
 
 The required board, power, camera, selected IMU and wiring passed component checks. Rigid extrinsics, motion-based temporal calibration and real-quality evaluation are BLOCKED by the pending mount. Concurrent acquisition, GPU homography and processed-frame encoding have passed the Day 2 headless workload at 720p30. Demo connectivity and physical HDMI remain outside this verified path. Real stabilization remains blocked by rig calibration.
 
-See the [Day 2 pre-rig handoff](reports/handoff/D2-CLOSE-001.md) for measurement evidence and the next session prerequisites.
+See the [Day 2 pre-rig handoff](reports/handoff/D2-CLOSE-001.md) for the original measurements and the [Day 2+ handoff](reports/handoff/D2X-CLOSE-001.md) for the hardened headless release and next session prerequisites.

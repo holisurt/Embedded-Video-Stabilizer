@@ -53,8 +53,10 @@ def package(output: Path, *, final: bool) -> None:
     if final:
         cases += [(p, "Day 2+ handoff") for p in sorted((ROOT / "reports/handoff").glob("D2X-*.md"))
                   if p.name != "D2X-AUDIT-001.md"]
-        for optional in ("host-audit-final.log", "native-sanitizer-unrestricted.log", "deploy-experiment.log",
-                         "final-host.log", "final-day1.log", "pi-timer.log"):
+        for optional in ("host-audit-red.log", "host-audit-final.log", "native-sanitizer-unrestricted.log",
+                         "native-sanitizer-final.log", "deploy-experiment.log", "deploy-final.log",
+                         "final-host.log", "final-host-check.log", "final-native-host.log", "final-day1.log",
+                         "final-host-after-verifier.log", "deploy-verifier.log"):
             cases.append((ROOT / "outputs/day2x" / optional, "Day 2+ verification log"))
         approved = ("final-pi", "baseline", "imu", "algorithm", "experiment")
         cases += [(p, "Sanitized Day 2+ measurement or analytic comparison")
@@ -75,6 +77,11 @@ def package(output: Path, *, final: bool) -> None:
         ],
         "members": [], "missing": [],
     }
+    if final:
+        manifest["unavailable_or_excluded"].append(
+            "Full 15-minute IMU CSVs are retained as local ignored raw evidence. This bundle includes the "
+            "600-second stationary CSV and the long-run derived gap and timing summaries."
+        )
     output.parent.mkdir(parents=True, exist_ok=True)
     with tarfile.open(output, "x:gz") as archive:
         def append(name: str, data: bytes) -> None:
