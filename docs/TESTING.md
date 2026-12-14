@@ -59,3 +59,9 @@ Throughput is elapsed wall time from loading replay inputs through closing the s
 | Verify `frames.csv` against `orientations.csv` | Exact match of frame ID, camera sensor timestamp and CFR PTS for all 450 rows. |
 
 The metrics, numerical tolerances, provenance and timing boundaries are recorded in [D1-CORE-003](../reports/handoff/D1-CORE-003.md). Pi component versus integrated evidence is in [hardware](HARDWARE.md).
+
+## Day 2 graphics and transport gates
+
+Define CPU/GPU tolerances before evaluation. On common valid pixels, maximum mean absolute channel error is 0.75 intensity units, P99 is 4 and maximum is 12. OpenCV quantizes interpolation weights and GPU texture units may round differently. Require exact identity pixels, ≥99.99% mask agreement, black GPU invalid pixels and ≤0.35 px marker disagreement. Integer translation also has an independent analytic marker target. For the H.264 processed marker test, require 30 decoded frames with ≤3 px centroid error for a (+36, +18) pixel shift. The larger tolerance accommodates 4:2:0 chroma subsampling and lossy compression.
+
+All 360p30, 540p30 and 720p30 cases require the actual V3D renderer for Pi acceptance. Host testing can explicitly allow another EGL renderer and is reported separately. Evaluate normal paced runs at ≥29.7 FPS, with zero unexplained loss or unexpected overflow and no throttle flags during the accepted run. Report variants exceeding or missing the gate at their actual settings.

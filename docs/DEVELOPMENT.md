@@ -34,3 +34,7 @@ Start by reading AGENTS.md, CONTEXT.md, PROGRESS.md, relevant architecture decis
 Use `$evs-hardware-validation`, `$evs-algorithm-validation`, `$evs-performance-benchmark` or `$evs-task-handoff` as applicable. The local Codex app-server `skills/list` discovered all four on CLI 0.172.0. If skills do not appear in an existing client session, reopen Codex from the repository and recheck the skill picker. The shared `.codex/config.toml` is applied for trusted projects. Review and accept the trust prompt yourself if shown, then start a new session from the project root. The Day 0 app-server `config/read` confirmed effective project settings. [Codex project configuration](https://learn.chatgpt.com/docs/config-file/config-basic) · [Skill discovery](https://learn.chatgpt.com/docs/build-skills)
 
 After context loss, use the task ID, Git state, current test matrix and last handoff to reconstruct what is confirmed and what remains pending. Re-run the smallest relevant verification before relying on a previous result.
+
+## Native Day 2 path
+
+Use [Day 2 runtime](DAY2_RUNTIME.md) for the CMake build, CTest, strict SSH deployment and resolution matrix. C++ deployment is rebuilt on the Pi from the reviewed archive. SystemC remains an independent host model. For local tests enable the actual EGL bridge with `EVS_NATIVE_LIBRARY=build/day2/libevs_gpu.so`; Pi bridge tests require V3D.

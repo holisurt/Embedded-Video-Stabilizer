@@ -33,6 +33,12 @@ The default offline profile can replay measured data when the dataset declares s
 
 The Pi, camera, selected MPU6050, EGL/GLES context and standalone H.264 encoder have component evidence. The ordered bracket is pending. Day 2 hardware component integration can start while real calibration and real-quality evaluation wait for the rig. [Hardware evidence](docs/HARDWARE.md)
 
+## Day 2 pre-rig integration
+
+The hybrid implementation retains Python for timing, orientation and orchestration, and uses a C++17 EGL/GLES shared library with a GLSL homography shader. Hardware modes use diagnostic warps or bypass. Resolution profiles are 360p30, 540p30 and 720p30.
+
+The host EGL comparisons have passed. Use the scoped deployment, benchmark and HDMI commands in [Day 2 runtime](docs/DAY2_RUNTIME.md).
+
 ## Repository guide
 
 | Path | Contents |

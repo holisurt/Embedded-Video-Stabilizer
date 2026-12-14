@@ -1,0 +1,7 @@
+[camera]
+width = 960
+height = 540
+target_fps = 30
+
+[encode]
+bitrate_bps = 2000000

@@ -26,8 +26,16 @@ def profile_git_state() -> dict:
     def git(*args: str) -> str:
         result = subprocess.run(["git", *args], capture_output=True, text=True, check=False)
         return result.stdout.strip() if result.returncode == 0 else ""
-    status = git("status", "--porcelain", "--untracked-files=normal")
-    return {"revision": git("rev-parse", "HEAD") or None, "working_tree_dirty": bool(status)}
+    revision = git("rev-parse", "HEAD")
+    if revision:
+        status = git("status", "--porcelain", "--untracked-files=normal")
+        return {"revision": revision, "working_tree_dirty": bool(status)}
+    manifest = Path("outputs/source-revision.txt")
+    if manifest.is_file():
+        deployed = manifest.read_text(encoding="utf-8").strip()
+        if len(deployed) == 40 and all(char in "0123456789abcdef" for char in deployed):
+            return {"revision": deployed, "working_tree_dirty": None, "source": "deployed_git_archive"}
+    return {"revision": None, "working_tree_dirty": None}
 
 
 def read_json(path: Path) -> dict:

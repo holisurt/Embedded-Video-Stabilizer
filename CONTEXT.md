@@ -40,3 +40,7 @@ Use Python with NumPy/OpenCV for mathematical work, offline processing and calib
 The initial profiles target 1280×720 at 30 FPS, fixed smoothing with 15 future frames (about 500 ms), crop zoom 1.15 and H.264 at 4 Mbps. The camera and IMU component-test settings are recorded separately from future production settings. Queue size, overflow policy and other defaults are engineering choices. Real calibration fields are unset, and platform capabilities are measured separately from configurations. See [decision records](docs/DECISIONS.md) for what is accepted, proposed, pending and superseded.
 
 The private repository is `holisurt/Embedded-Video-Stabilizer` with remote `origin` and intended branch `main`. Before initialization it had no commits or remote refs.
+
+## Day 2 pre-rig boundary
+
+The operator approved Python, C++17 and GLSL, with SystemC for modeling. The implemented pre-rig modes cover matched synthetic replay, live acquisition bypass and a labeled live diagnostic warp. The 360p30, 540p30 and 720p30 profiles use provisional bitrates of 1, 2 and 4 Mbps. The calibrated live mode remains blocked pending a rigid assembly and measured calibration. Host EGL equivalence is verified. Day 2 hardware checks use the verified Raspberry Pi 4 endpoint. [Runtime and deployment](docs/DAY2_RUNTIME.md)
