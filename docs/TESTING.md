@@ -47,3 +47,15 @@ The following gates are set before running the deterministic 720p30 workload. Us
 | Crop and image marker | Max invalid area ≤0.1% per rendered frame at zoom 1.15 on these scenes, with explicit per-frame masks summarized in CSV. Track the same magenta marker in all frames of both decoded clips. For moving scenarios, its RMS residual against the intended analytic projection must improve ≥25% with the same center zoom in the raw and stabilized coordinate systems. Margin allows for codec and edge-window effects. |
 
 Throughput is elapsed wall time from loading replay inputs through closing the software writer and writing lineage. Fixture synthesis and evaluation are timed separately. These gates cover synthetic algorithm behavior only.
+
+## Verified Day 1 evidence
+
+| Command | Outcome |
+| --- | --- |
+| `./scripts/check_host.sh` | Exit 0, 13 probes on Python 3.14.4, NumPy 2.3.5 and OpenCV 4.10.0. |
+| `./scripts/smoke_test_host.sh` | Exit 0, 24 unit and 3 integration tests, five SystemC events through 166.665 ms. |
+| `./scripts/reproduce_day1.sh verified` | Exit 0, all three scenario gates PASS. 150 raw and 150 stabilized frames per scenario with zero missing or rejected IDs. |
+| `ffmpeg -nostdin -v error -xerror -i <clip> -f null -` and `ffprobe -count_frames` | Exit 0 for six clips. Confirmed 150 frames each at 1280×720, 30 FPS, MPEG-4 Part 2. |
+| Verify `frames.csv` against `orientations.csv` | Exact match of frame ID, camera sensor timestamp and CFR PTS for all 450 rows. |
+
+The metrics, numerical tolerances, provenance and timing boundaries are recorded in [D1-CORE-003](../reports/handoff/D1-CORE-003.md). Pi component versus integrated evidence is in [hardware](HARDWARE.md).

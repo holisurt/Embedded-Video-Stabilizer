@@ -6,20 +6,32 @@ The assignment handoff calls for a Raspberry Pi 4 or 5, camera, IMU, OpenGL ES w
 
 The three-layer design acquires camera frames and gyro samples, aligns their timestamps and smooths the orientation trajectory, then warps frames and encodes the stabilized video. OpenCV is the offline reference. The Pi target uses EGL/OpenGL ES and a verified path from processed frames to the hardware encoder.
 
-## Day 0 baseline
+## Day 1 offline reference
 
-The host baseline includes a Python configuration loader, a measured-calibration input guard, a synthetic 1280×720 OpenCV warp test and a C++17 SystemC example. The camera–IMU pipeline remains planned. The 720p30 setting is a design target. Pi boot, power under load, camera modes, IMU, GPU and encoder still require device evidence.
+The host reference loads synchronized gyro and frame metadata, integrates native-rate orientation, smooths it with bounded lookahead and warps the decoded frames with OpenCV. The deterministic demo verifies stationary, shake and deliberate-motion scenarios. It uses software MPEG-4 Part 2 in MP4 containers. [Day 1 evidence](reports/handoff/D1-CORE-003.md)
 
-The host checks reuse Python 3.14, NumPy, OpenCV, GCC/G++ and SystemC on Ubuntu. From the repository root:
+Run from the repository root with Python 3.11+ and installed NumPy/OpenCV (FFmpeg backend). The host smoke checks also use a C++17 compiler and SystemC through pkg-config.
 
 ```bash
 ./scripts/check_host.sh
 ./scripts/smoke_test_host.sh
+./scripts/reproduce_day1.sh run-01
 ```
 
-The smoke test uses Python 3.11+ with NumPy and OpenCV already importable, and a C++17 compiler with a compatible SystemC pkg-config entry. It runs without Python package installation. See [development](docs/DEVELOPMENT.md) for optional environment setup.
+Choose a fresh run ID for each full demo. Raw clips and timing, gyro, calibration and truth data go to `data/day1-run-01/{stationary,shake,deliberate}/`. Stabilized clips, pose and mask summaries, comparison images and metrics go to `outputs/day1-run-01/{stationary,shake,deliberate}/`. Both trees are ignored by Git. Comparison images place the crop-matched raw frame on the left and its stabilized counterpart on the right. Valid-mask images use white for sampled source coverage and black for invalid regions.
 
-For hardware bring-up, confirm the Pi OS image boots with suitable 5.1 V / 3 A power. Use a known Pi endpoint, keep power disconnected while installing the Camera Module 2 or GPIO wiring, and verify the pinout for the selected IMU breakout. Run `scripts/check_pi.sh` directly on the verified device for read-only inventory.
+Individual steps use the same default 720p30 profile:
+
+```bash
+export PYTHONPATH="$PWD/src"
+python3 -m embedded_video_stabilizer.offline generate data/example-shake --scenario shake --seed 16 --seconds 5
+python3 -m embedded_video_stabilizer.offline --overlay configs/offline.toml stabilize data/example-shake outputs/example-shake
+python3 -m embedded_video_stabilizer.offline evaluate data/example-shake outputs/example-shake --check
+```
+
+The default offline profile can replay measured data when the dataset declares synchronized same-motion capture and provides matching measured calibration and rectified frames. The `offline.toml` overlay requires synthetic data. The evaluation command uses the synthetic ground truth. Use `--check` for the documented 150-frame workload and omit it to inspect custom clips. [Data contracts](docs/ARCHITECTURE.md) · [Acceptance gates](docs/TESTING.md)
+
+The Pi, camera, selected MPU6050, EGL/GLES context and standalone H.264 encoder have component evidence. The ordered bracket is pending. Day 2 hardware component integration can start while real calibration and real-quality evaluation wait for the rig. [Hardware evidence](docs/HARDWARE.md)
 
 ## Repository guide
 

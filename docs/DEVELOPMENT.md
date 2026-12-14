@@ -13,7 +13,7 @@ The smoke script sets PYTHONPATH to the project's src directory, runs unittest a
 
 ## Profiles
 
-Load `configs/default.toml` with `embedded_video_stabilizer.config.load_config(defaults, *overlays)`. Overlay in order. `offline.toml` selects a synthetic CPU test profile. For hardware intent, layer `pi4.toml` and one IMU candidate file, then a git-ignored `*.local.toml` containing verified settings. Set real values only after checking the actual device. TOML has no null, so unknown settings use the documented string `unset`. Calibration JSON has nulls.
+Load `configs/default.toml` with `embedded_video_stabilizer.config.load_config(defaults, *overlays)`. Overlay in order. `offline.toml` selects a synthetic CPU test profile. For hardware intent, layer `pi4.toml` and the selected `imu-mpu6050.toml`, then a git-ignored `*.local.toml` containing verified settings. Set real values only after checking the actual device. TOML has no null, so unknown settings use the documented string `unset`. Calibration JSON has nulls.
 
 | Section | Controls |
 | --- | --- |
@@ -25,7 +25,7 @@ Load `configs/default.toml` with `embedded_video_stabilizer.config.load_config(d
 | encode | h264, positive integer bitrate in bits/s, backend disabled, host_software or v4l2_m2m. Host software output is a labeled diagnostic only. |
 | calibration | Project-root-relative file path (or local explicit path), mandatory measured flag for hardware. |
 
-Loading a profile validates configuration without opening a device. Before any future hardware run, resolve the calibration path and use `load_measured_calibration` with the configured image dimensions. It rejects unmeasured, incomplete or mismatched records. Calibration provenance and physical validity are part of CAL verification. A private session dataset can hold its own calibration copy.
+Loading a profile validates configuration without opening a device. Before any future hardware run, resolve the calibration path and use `load_measured_calibration` with the configured image dimensions. It rejects unmeasured, incomplete or mismatched records. Schema 1 requires provenance with session_id, source and gyro_bias_source, physical matrices and an explicit or coefficient-derived distortion model. CAL verification still needs measured rig evidence and residuals. A private session dataset can hold its own calibration copy.
 
 ## Git and Codex
 

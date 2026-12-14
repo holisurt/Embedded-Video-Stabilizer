@@ -32,3 +32,7 @@ PASS — validated typed calibration, bounded smoothing with exact tail drain, a
 ## D1-CORE-003
 
 PASS — deterministic stationary, shake and deliberate 720p30 scenarios, offline replay, software MP4, pose/warp lineage and quantitative evaluation. The verified run kept 150/150 frames per clip, with maximum orientation error 0.008251° and synthetic shake jitter reduction 51.55%. The deliberate clip retained 3.021 °/s of the intended 3 °/s and reduced jitter 51.53%. See [handoff](reports/handoff/D1-CORE-003.md).
+
+## D1-CLOSE-001
+
+PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six strict decode checks, exact frame lineage and artifact review. Day 2 component integration can start. Rigid rig calibration and real evaluation remain BLOCKED. See [closure and Day 2 checklist](reports/handoff/D1-CLOSE-001.md).
