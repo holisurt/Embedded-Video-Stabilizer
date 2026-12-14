@@ -8,7 +8,7 @@ flowchart LR
     IMU --> Recorder
     Recorder --> Replay[Offline replay]
     Replay --> Align
-    Cal[Measured calibration] --> Align
+    Cal[Synthetic or measured calibration] --> Align
     Cal --> Pose
     Align --> Pose[Bias correction and quaternion integration]
     Pose --> Smooth[Bounded trajectory smoothing]
@@ -26,7 +26,7 @@ flowchart LR
 | Processing | Synchronize clocks before time interpolation. Correct gyro bias, rotate into camera axes, integrate pose, smooth the trajectory, plan crop and build the homography. Give the same geometric request to the OpenCV reference and the EGL/GLES backend. |
 | Output | Convert processed frames to the encoder-supported pixel format; give the V4L2 M2M encoder ownership for its buffer lifetime, then mux the bitstream. Metrics, raw/stabilized comparison and optional controls subscribe outside the critical path. |
 
-Interfaces are proposals. Keep host-only runs independent of hardware packages. Pi modules can import Picamera2/libcamera and backend libraries when their modes are selected. EGL must produce a verified OpenGL ES context and hardware renderer. Identify encoder node and driver plus queue format/capabilities before claiming hardware H.264. A camera-to-H.264 test covers the direct capture path only. Test processed frames by checking marker/warp changes after decoding and preserving evidence of their route through the selected hardware device.
+Sensor and hardware output interfaces are proposals. The implemented offline interfaces follow below. Keep host-only runs independent of hardware packages. Pi modules can import Picamera2/libcamera and backend libraries when their modes are selected. EGL must produce a verified OpenGL ES context and hardware renderer. Identify encoder node and driver plus queue format/capabilities before claiming hardware H.264. A camera-to-H.264 test covers the direct capture path only. Test processed frames by checking marker/warp changes after decoding and preserving evidence of their route through the selected hardware device.
 
 ## Geometry and quaternion conventions
 
@@ -59,3 +59,9 @@ data/<session_id>/
 ## Bounded work and ownership
 
 The provisional frame-queue capacity is 24 and must exceed lookahead. At 30 FPS, 15 future frames add roughly 500 ms before processing and encoding. Queue overflow defaults to dropping the newest frame and logging frame ID and stage loss. Synthetic mode aborts on overflow. Preserve observability even when a buffer is lost. Pass a single owner or explicitly retained reference through each stage and release it after consumer completion. Account for buffers held by the camera driver, processing, and encoder in addition to the application queue. Bound and audit each queue when implementing the pipeline. Start with explicit copies when needed to establish correctness and leave DMA-BUF work for later.
+
+## Day 1 timing and orientation interfaces
+
+`sync.ClockDomain` describes the scale, epoch, preserved integer reference, timestamp event and quality. A signed constant `ClockAlignment` requires comparable scale and epoch. Relative video PTS or mixed MONOTONIC/BOOTTIME inputs require a separate verified conversion. The grid offset estimator uses a common camera-time overlap and correlation on matched scalar motion signatures. Low motion, weak matches, competing peaks and edge optima fail. Drift fitting is disabled.
+
+`sync.FrameTimestamp` and `imu.GyroSample` retain sequence ID and status. The sequence validators require consecutive IDs starting at zero, OK status and strictly increasing integer timestamps within explicit gap bounds. `imu.GyroBias` retains provenance. Estimate bias by averaging a known stationary interval with an explicit per-axis noise ceiling. Integrate the average of the two endpoint rates over each native IMU interval using the quaternion exponential. The initial pose belongs to the first IMU sample. The first/last covered times are inclusive. SLERP uses shortest-path interpolation between already integrated orientations. There is no extrapolation or bridging of invalid intervals. The midpoint-rate policy is exact for constant body rate and approximates changing noncommuting rates at native sample cadence.

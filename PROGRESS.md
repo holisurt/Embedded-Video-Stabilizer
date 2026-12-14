@@ -20,3 +20,7 @@ The Day 0 scaffold contains the src-layout package, validated runtime profiles, 
 PASS — reconciled board/access, camera, IMU, GPU context and standalone encoder evidence. Host baseline rerun passed 13 probes, 8 Python tests and the five-event SystemC example. Local archive comparison matched 17 files. Sustained PTS check passed at 30.0057 FPS and five IMU CSVs were independently summarized. See [handoff](reports/handoff/D0-HW-001.md).
 
 BLOCKED — rigid extrinsics, motion-based temporal calibration and real stabilization quality pending the ordered bracket and calibration session. UNVERIFIED — concurrent acquisition, production GPU warp, GPU-processed hardware H.264, sustained integrated performance, demo connectivity and original assignment PDF.
+
+## D1-CORE-001
+
+PASS — native-rate world-to-camera gyro integration and explicit signed timing. Host smoke exit 0 with 16 unit and 2 integration tests plus SystemC. Recovered −35 ns and +25 ns on the scaled deterministic timing fixture. See [handoff](reports/handoff/D1-CORE-001.md).

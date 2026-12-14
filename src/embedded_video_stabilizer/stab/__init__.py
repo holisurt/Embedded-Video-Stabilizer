@@ -1,1 +1,1 @@
-"""Quaternion integration, smoothing, crop and CPU reference warping (planned)."""
+"""Offline quaternion orientation and rotation-only stabilization."""
