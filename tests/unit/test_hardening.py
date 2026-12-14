@@ -214,3 +214,21 @@ class RuntimeHardeningTest(TestCase):
             self.assertTrue(recorder.channel.closed)
             with self.assertRaisesRegex(ValueError, "closed"):
                 recorder.child.is_alive()
+
+    def test_batched_csv_preserves_order_final_partial_batch_and_errors(self):
+        from embedded_video_stabilizer.imu.live_capture import BATCH_ROWS, observation_writer
+        from unittest.mock import Mock
+
+        expected = [(i,) for i in range(BATCH_ROWS*2+3)]
+        seen = []
+        writer = Mock()
+        writer.writerows.side_effect = seen.extend
+        with observation_writer(writer, True) as enqueue:
+            for row in expected:
+                enqueue(row)
+        self.assertEqual(seen, expected)
+        self.assertEqual(writer.writerows.call_count, 3)
+        writer.writerows.side_effect = OSError("injected storage failure")
+        with self.assertRaisesRegex(RuntimeError, "CSV writer failed"):
+            with observation_writer(writer, True) as enqueue:
+                enqueue((0,))

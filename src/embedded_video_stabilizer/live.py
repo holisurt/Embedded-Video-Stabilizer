@@ -79,6 +79,10 @@ def run_live(
     imu_backend = os.environ.get("EVS_IMU_WORKER", "thread")
     if imu_backend not in ("thread", "process"):
         raise ValueError("EVS_IMU_WORKER must be thread or process")
+    imu_csv_mode = os.environ.get("EVS_IMU_CSV", "inline")
+    if imu_csv_mode not in ("inline", "batch"):
+        raise ValueError("EVS_IMU_CSV must be inline or batch")
+    batch = imu_csv_mode == "batch"
     timing = os.environ.get("EVS_IMU_TIMING") == "1"
 
     def log_camera(frame: CameraFrame, status: str) -> None:
@@ -90,10 +94,10 @@ def run_live(
         if sensors != "camera":
             settings = config["imu"]
             if imu_backend == "process":
-                imu = stack.enter_context(ProcessImu(target, settings, timing))
+                imu = stack.enter_context(ProcessImu(target, settings, timing, batch))
                 bias_info = imu.bias
             else:
-                imu = stack.enter_context(logged_imu(target, settings, timing))
+                imu = stack.enter_context(logged_imu(target, settings, timing, batch))
                 bias_info = startup_bias(imu, stop, target.name)
         if sensors != "imu" and not stop.is_set():
             sensor_file = stack.enter_context((target / "camera.csv").open("x", newline="", encoding="utf-8"))
@@ -164,7 +168,7 @@ def run_live(
     if imu:
         imu_metrics = {
             **summarize_imu_csv(target / "imu.csv", active_start, active_end),
-            "worker": imu_backend, "detailed_timing": timing,
+            "worker": imu_backend, "detailed_timing": timing, "csv_mode": imu_csv_mode,
             "observed_queue_high_water": imu.peak, "queue_drops_total_including_warmup": imu.dropped,
             "bias_estimate": bias_info, "acquisition_clock": "CLOCK_BOOTTIME",
             "estimated_sample_event": "host observation of data-ready; physical sample time unobserved",

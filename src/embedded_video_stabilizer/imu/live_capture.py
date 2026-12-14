@@ -5,12 +5,17 @@ import csv
 import gc
 from multiprocessing import get_context
 from pathlib import Path
+from queue import Full, Queue
 import signal
 from sys import exc_info
+from threading import Thread
 from time import monotonic
 
 from embedded_video_stabilizer.imu import IMU_GAP_NS
 from embedded_video_stabilizer.imu.mpu6050 import TIMING_FIELDS, Mpu6050Source, _now_ns, stationary_bias
+
+BATCH_ROWS = 16
+BATCH_CAPACITY = 64
 
 
 @contextmanager
@@ -42,7 +47,55 @@ def gc_trace(path: Path, enabled: bool):
 
 
 @contextmanager
-def logged_imu(target: Path, settings: dict, timing: bool):
+def observation_writer(writer, batch: bool):
+    if not batch:
+        yield writer.writerow
+        return
+    jobs = Queue(maxsize=BATCH_CAPACITY)
+    pending = []
+    failure = None
+
+    def consume():
+        nonlocal failure
+        try:
+            while (job := jobs.get()) is not None:
+                writer.writerows(job)
+        except Exception as error:
+            failure = error
+
+    task = Thread(target=consume, name="imu-csv", daemon=True)
+    task.start()
+
+    def record(row):
+        if failure is not None:
+            raise RuntimeError("IMU CSV writer failed") from failure
+        pending.append(row)
+        if len(pending) == BATCH_ROWS:
+            try:
+                jobs.put_nowait(tuple(pending))
+            except Full as error:
+                raise RuntimeError("IMU CSV backlog reached its fixed capacity") from error
+            pending.clear()
+
+    try:
+        yield record
+    finally:
+        if failure is None:
+            try:
+                if pending:
+                    jobs.put(tuple(pending), timeout=1)
+                jobs.put(None, timeout=1)
+            except Full as error:
+                raise TimeoutError("IMU CSV writer could not accept final rows") from error
+        task.join(2)
+        if task.is_alive():
+            raise TimeoutError("IMU CSV writer failed to finish")
+        if failure is not None:
+            raise RuntimeError("IMU CSV writer failed") from failure
+
+
+@contextmanager
+def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False):
     with (target / "imu.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         columns = ("sample_id", "ready_ns", "read_start_ns", "read_complete_ns", "ax_raw", "ay_raw",
@@ -50,17 +103,18 @@ def logged_imu(target: Path, settings: dict, timing: bool):
                    "gx_rad_s", "gy_rad_s", "gz_rad_s", "status")
         writer.writerow(columns + (TIMING_FIELDS if timing else ()))
 
-        def record(observation, status, details=()):
-            writer.writerow((observation.sample_id, observation.ready_observed_ns, observation.read_start_ns,
-                             observation.read_complete_ns, *observation.raw_counts, *observation.omega_rad_s,
-                             status, *details))
-
         if settings["driver"] != "mpu6050":
             raise ValueError("Live acquisition requires the selected MPU6050")
-        with Mpu6050Source(bus=int(settings["device"].rsplit("-", 1)[-1]),
-                           address=int(settings["i2c_address"], 0), observe=record,
-                           timing=record if timing else None) as source:
-            yield source
+        with observation_writer(writer, batch) as emit:
+            def record(observation, status, details=()):
+                emit((observation.sample_id, observation.ready_observed_ns, observation.read_start_ns,
+                      observation.read_complete_ns, *observation.raw_counts, *observation.omega_rad_s,
+                      status, *details))
+
+            with Mpu6050Source(bus=int(settings["device"].rsplit("-", 1)[-1]),
+                               address=int(settings["i2c_address"], 0), observe=record,
+                               timing=record if timing else None) as source:
+                yield source
 
 
 def startup_bias(imu, stop, label: str) -> dict | None:
@@ -80,11 +134,11 @@ def startup_bias(imu, stop, label: str) -> dict | None:
             "first_sample_id": window[0].sample_id, "last_sample_id": window[-1].sample_id}
 
 
-def _capture_process(target, settings, timing, stop, channel):
+def _capture_process(target, settings, timing, batch, stop, channel):
     # The parent coordinates SIGINT and bounded shutdown.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
     try:
-        with gc_trace(target / "timing_imu_gc.csv", timing), logged_imu(target, settings, timing) as source:
+        with gc_trace(target / "timing_imu_gc.csv", timing), logged_imu(target, settings, timing, batch) as source:
             channel.send(("bias", startup_bias(source, stop, target.name)))
             while not stop.is_set():
                 source.get()
@@ -100,11 +154,12 @@ def _capture_process(target, settings, timing, stop, channel):
 class ProcessImu:
     """Pre-rig recorder. Only status crosses the pipe; measurement rows stay in the child."""
 
-    def __init__(self, target: Path, settings: dict, timing: bool):
+    def __init__(self, target: Path, settings: dict, timing: bool, batch: bool = False):
         context = get_context("spawn")
         self.channel, self.sender = context.Pipe(duplex=False)
         self.stop = context.Event()
-        self.child = context.Process(target=_capture_process, args=(target, settings, timing, self.stop, self.sender),
+        self.child = context.Process(target=_capture_process,
+                                     args=(target, settings, timing, batch, self.stop, self.sender),
                                      name="evs-imu-recorder")
         self.bias = None
         self.captured = self.dropped = self.peak = 0
