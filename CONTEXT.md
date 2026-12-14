@@ -29,16 +29,14 @@ The integrated `wlp6s0` adapter advertises AP mode. The external Realtek `wlxccb
 
 ## Hardware baseline
 
-The operator has a Raspberry Pi 4, Camera Module 2 marked V2.1, ribbon, 64 GB microSD, USB card reader, case/heatsink and development laptop. Pi board revision and RAM are unknown. The card previously held DietPi. The operator initiated installation of Raspberry Pi OS Lite 64-bit using Raspberry Pi Imager. Successful boot, hostname, username, IP and SSH remain unverified. Previous scans found only the laptop SSH endpoints.
+The operator verified a Raspberry Pi 4 Model B Rev 1.5 with 4 GB RAM, Raspberry Pi OS Lite ARM64, official 5.1 V / 3 A power, Wi-Fi and SSH. The Camera Module 2 V2.1 sustained approximately 30 FPS at 720p through the camera/ISP/encoder path. MPU6050 GY-521 is selected at I2C bus 1, address 0x68, nominally 200 Hz. Standalone EGL/GLES shader execution and V4L2 M2M H.264 passed component checks. See [hardware evidence](docs/HARDWARE.md).
 
-Initial power from laptop USB-A coincided with the red power LED going out while the green activity LED flashed. This is evidence of possible unstable power. Confirm a suitable 5.1 V / 3 A supply before high load. Camera has yet to be installed or tested. Identify the sensor and modes on the Pi. Expect rolling shutter and defer its correction until after the rotation-only MVP.
-
-No IMU has been purchased or tested. MPU6050 GY-521 over I2C is the low-complexity candidate at a provisional 200 Hz. ICM-42688-P over SPI is the alternative at a provisional 500 Hz. Keep both configuration options and implement the selected driver once approved. Jumper wires, an Ethernet cable, a rigid mount and a printed chessboard are missing or unconfirmed.
+The camera and IMU are independently tested. The ordered mounting bracket is pending. Rigid-rig extrinsics, motion-based temporal calibration and real quality evaluation are BLOCKED. Concurrent acquisition, production GPU warp, encoding of GPU-processed frames and the demo network are UNVERIFIED. Day 1 host work and Day 2 component integration can proceed independently of the bracket.
 
 ## Engineering baseline
 
 Use Python with NumPy/OpenCV for mathematical work, offline processing and calibration. Use Picamera2/libcamera for Pi acquisition, EGL/OpenGL ES for GPU processing, and V4L2 M2M or a verified equivalent for hardware H.264. Use FFmpeg or GStreamer for muxing where justified. Use C/C++ when needed for performance or hardware and C++17 for SystemC. Keep dependencies lightweight. [Architecture](docs/ARCHITECTURE.md) establishes coordinate, quaternion, calibration, dataset and clock conventions.
 
-The initial profiles target 1280×720 at 30 FPS, fixed smoothing with 15 future frames (about 500 ms), crop zoom 1.15 and H.264 at 4 Mbps. Camera format and IMU bus identifiers, address and interrupt configuration await device validation. Queue size, overflow policy and other defaults are engineering choices. Real calibration fields are unset, and platform capabilities are measured separately from configurations. See [decision records](docs/DECISIONS.md) for what is accepted, proposed, pending and superseded.
+The initial profiles target 1280×720 at 30 FPS, fixed smoothing with 15 future frames (about 500 ms), crop zoom 1.15 and H.264 at 4 Mbps. The camera and IMU component-test settings are recorded separately from future production settings. Queue size, overflow policy and other defaults are engineering choices. Real calibration fields are unset, and platform capabilities are measured separately from configurations. See [decision records](docs/DECISIONS.md) for what is accepted, proposed, pending and superseded.
 
 The private repository is `holisurt/Embedded-Video-Stabilizer` with remote `origin` and intended branch `main`. Before initialization it had no commits or remote refs.

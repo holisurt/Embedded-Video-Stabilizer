@@ -15,12 +15,8 @@ The Day 0 scaffold contains the src-layout package, validated runtime profiles, 
 | Integrated Wi-Fi AP capability | PASS | Read-only `iw` query. External adapter does not advertise AP. |
 | Pi inventory on laptop | SKIPPED | No device-tree board model. Hardware acceptance remains open. |
 
-## Pending evidence and blockers
+## D0-HW-001 · December 2026 (ICT evidence)
 
-- BLOCKED — Verify suitable 5.1 V / 3 A power and Raspberry Pi OS Lite boot, revision/RAM and real SSH endpoint. Previous addresses belonged to the laptop.
-- BLOCKED — Install the available camera with power disconnected and confirm sensor, modes and timestamp metadata. Select and obtain a supported IMU, wiring and mounting accessories, then verify bus and gyro timing.
-- BLOCKED — Measured rig calibration, Raspberry Pi OpenGL ES renderer/warp, GPU-processed hardware H.264, sustained recording and actual Pi performance.
-- UNVERIFIED — Hotspot/Ethernet demo path and original assignment PDF.
-- PLANNED — Synthetic offset and quaternion integration, smoothing, project CPU warp and comparable evaluation.
+PASS — reconciled board/access, camera, IMU, GPU context and standalone encoder evidence. Host baseline rerun passed 13 probes, 8 Python tests and the five-event SystemC example. Local archive comparison matched 17 files. Sustained PTS check passed at 30.0057 FPS and five IMU CSVs were independently summarized. See [handoff](reports/handoff/D0-HW-001.md).
 
-Next task is the scoped offline synthetic timing/orientation baseline, with Pi power and boot validation proceeding when the operator has suitable power. See [D0-INIT-001](reports/handoff/D0-INIT-001.md) and [roadmap](ROADMAP.md).
+BLOCKED — rigid extrinsics, motion-based temporal calibration and real stabilization quality pending the ordered bracket and calibration session. UNVERIFIED — concurrent acquisition, production GPU warp, GPU-processed hardware H.264, sustained integrated performance, demo connectivity and original assignment PDF.

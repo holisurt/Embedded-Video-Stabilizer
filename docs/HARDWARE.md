@@ -1,17 +1,40 @@
-# Raspberry Pi and rig baseline
+# Raspberry Pi and rig evidence
 
-| Item | Availability and evidence |
+December 12 and 14, 2026 (ICT). Component observations are attributed to the operator. D0-HW-001 independently checked the archived logs and CSVs on the host. The original Pi experiments were not rerun.
+
+## Device and access
+
+| Item | Operator-reported evidence |
 | --- | --- |
-| Raspberry Pi 4 | Present per operator. Board revision, RAM, OS boot and SSH UNVERIFIED. |
-| Camera Module 2 V2.1 and ribbon | Present. Installation, sensor identity, supported modes and capture UNVERIFIED. |
-| 64 GB microSD, USB reader, case and heatsink | Present. Card previously held DietPi. Raspberry Pi OS Lite 64-bit imaging initiated per operator. |
-| Power supply | Suitable 5.1 V / 3 A supply BLOCKED pending operator confirmation. Previous laptop USB-A power coincided with a red LED going out and green activity continuing to flash. Suspected unstable power. |
-| IMU | Purchase and selection PENDING (project status BLOCKED for tests). MPU6050 GY-521 I2C and ICM-42688-P SPI profiles are available. |
-| Jumper wires, Ethernet cable, rigid mount, chessboard | Missing or unconfirmed. Mount and chessboard are needed for measured calibration. |
-| Ubuntu development laptop | Present. Host smoke tests and integrated AP capabilities verified. |
+| Board | Raspberry Pi 4 Model B Rev 1.5, four Cortex-A72 cores up to 1.8 GHz, 4 GB RAM (about 3.7 GiB visible), 64 GB microSD |
+| OS | Raspberry Pi OS Lite, Debian Trixie ARM64, kernel 6.18.50+rpt-rpi-v8 |
+| Power and cooling | Official 5.1 V / 3 A supply and passive heatsink case |
+| Boot and access | Hostname raspberrypi, Wi-Fi autoconnect after reboot, SSH and sudo verified. Temporary boot recovery service disabled by operator. NTP synchronized, Asia/Ho_Chi_Minh. Cloud-init degraded done with recoverable warnings and no unresolved startup jobs observed. |
+| Software inventory | Python 3.13.5, NumPy 2.2.4, OpenCV 4.10.0, PyOpenGL 3.1.9, smbus2 0.4.3, FFmpeg 7.1.6, CMake 3.31.6, Git 2.47.3. Picamera2 and libcamera imports passed. |
 
-Power down and remove power before attaching or removing the camera ribbon or GPIO wiring. Confirm the exact breakout, connector orientation, pin assignment, power rails and logic levels with the operator before any wiring. Leave bus number, address, chip select and interrupt unspecified until verified. Check present and historical throttling under a known good supply before load testing. Request approval for boot configuration changes.
+## Component results
 
-Boot from a verified OS image. Obtain the actual hostname, user and IP from the operator or known device UI and verify the SSH host key. Prior scan addresses were the laptop's endpoints and cannot be reused as Pi endpoints. Run `scripts/check_pi.sh` on the Pi for a read-only inventory and interpret the individual outputs. A successful inventory command does not establish camera capture, gyro FIFO timing, GPU warp or encoding.
+- GPU context and shader readback PASS per operator. Broadcom V3D 4.2.14.0, Mesa 26.2.8, EGL 1.5, OpenGL ES 3.1. Surfaceless rendering passed a 1280×720 exact full-frame pixel check. The archived test source was available. Stabilization homography and its throughput remain UNVERIFIED.
+- Standalone hardware encoder PASS. The archived FFmpeg log selects `h264_v4l2m2m` on `/dev/video11`, bcm2835-codec, bcm2835-codec-encode, multiplanar streaming. A synthetic 1280×720 30 FPS test encoded 150 frames at a 4 Mbps target in 0.960 s wall time (156.25 frames/s, FFmpeg 5.17×). Operator verified decode of all 150 frames. Advertised inputs include YUV420, NV12, RGB24 and RGBA-related formats. The rate measures this batch. Individual latency, processed-frame input and zero-copy remain UNVERIFIED.
+- Camera capture PASS. Camera Module 2 V2.1, Sony IMX219, 3280×2464, 8 MP. JPEG capture verified by operator. Test video used 180° rotation, a 1920×1080 RAW sensor mode and 1280×720 YUV420/Rec709 output to H.264.
+- Sustained camera/ISP/encoder capture PASS. All 3600 frames reportedly decoded without errors over approximately 120 s. Local relative PTS verification yielded 30.0057 FPS, mean 33.3270 ms, min/max 33.3160/33.3380 ms, std 0.0018 ms, P95 timing error 0.0093 ms, zero non-monotonic intervals and zero gaps above 50 ms. Archived thermal samples were 34.0–36.5 °C with flags 0x0. Relative millisecond PTS determine the observed cadence even when raw H.264 advertises `r_frame_rate=60/1`. Absolute camera timestamp semantics and a Camera–IMU mapping remain UNVERIFIED.
 
-Record board, OS, Python and tool versions, throttling evidence, sensor modes, actual metadata, actual gyro timing and calibration results as hardware checks are run. Keep sanitized summaries in handoffs and raw private device logs local.
+## Selected IMU
+
+MPU6050 GY-521 on I2C bus 1 at 0x68, WHO_AM_I register 0x75 returning 0x68. The operator used four female-to-female jumpers with 3.3 V power and logic. SMPLRT_DIV=4 and DLPF_CFG=3 give a nominal 200 Hz and 42 Hz gyro bandwidth. Ranges are ±500 °/s at 65.5 LSB/(°/s) and ±2g at 16384 LSB/g. The acquisition test stamps CLOCK_BOOTTIME in integer nanoseconds after a data-ready poll and before a 14-byte burst (mean about 3.2–4.0 ms). This timestamp observes the host polling/read boundary. Exact sensor acquisition times, undetected sample loss and concurrent behavior remain UNVERIFIED.
+
+| Local CSV | Physical interpretation | Samples | Hz | Interval std (ms) | Max (ms) |
+| --- | --- | ---: | ---: | ---: | ---: |
+| imu_stationary_20261214_203340.csv | Stationary baseline, negative Z | 2920 | 194.64 | 0.1250 | 7.1274 |
+| imu_motion_20261214_203423.csv | Stationary despite filename | 2923 | 194.88 | 0.1359 | 7.2022 |
+| imu_motion_20261214_203647.csv | Valid motion on three axes | 2923 | 194.84 | 0.1355 | 7.2409 |
+| imu_stationary_flipped_20261214_204032.csv | Stationary repeat, same orientation as baseline | 2947 | 196.44 | 0.0949 | 6.1538 |
+| imu_stationary_positive_z_20261214_204458.csv | Opposite Z orientation | 2918 | 194.54 | 0.0948 | 7.1975 |
+
+All five CSVs have zero non-monotonic intervals and zero gaps above 10 ms. The sole motion log names the valid later CSV and may have overwritten an earlier log. Both CSVs and the original logs remain local. Baseline bias was `[-0.04797839, 0.05577489, -0.01428969]` rad/s and stationary repeat was `[-0.04832836, 0.05592692, -0.01445552]` rad/s. Baseline gyro noise std was `[0.07180008, 0.06001206, 0.04512963]` °/s. Valid motion maxima after bias correction were approximately 31.63, 20.50 and 43.26 °/s. The manually placed negative and positive Z poses yielded about −1.225g and +0.799g. The preliminary offset and scale are −0.213g and 1.012. The gyro MVP uses a reusable bias estimator and session calibration.
+
+## Remaining dependencies
+
+- BLOCKED — Rigid camera–IMU mount (bracket ordered), extrinsic and motion-based temporal calibration, real stabilization quality. Independent captures represent separate experiments.
+- UNVERIFIED — Concurrent acquisition, sensor time semantics, production homography, GPU-processed hardware H.264, sustained integrated performance and demo hotspot/Ethernet. Day 2 component integration may proceed while the mount is pending.
+- Power down before attaching ribbon or GPIO wiring. Keep private device details and raw logs local. Use [D0-HW-001](../reports/handoff/D0-HW-001.md) for provenance.
