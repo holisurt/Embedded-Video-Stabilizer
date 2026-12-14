@@ -22,6 +22,9 @@ struct evs_warp {
     EGLSurface surface = EGL_NO_SURFACE;
     EGLContext context = EGL_NO_CONTEXT;
     GLuint source = 0, target = 0, framebuffer = 0, program = 0;
+#ifdef EVS_PBO_EXPERIMENT
+    GLuint pixel_pack = 0;
+#endif
     GLint transform = -1;
     int width = 0, height = 0;
     std::thread::id owner = std::this_thread::get_id();
@@ -31,6 +34,9 @@ struct evs_warp {
 
     ~evs_warp() {
         if (current) {
+#ifdef EVS_PBO_EXPERIMENT
+            glDeleteBuffers(1, &pixel_pack);
+#endif
             glDeleteProgram(program);
             glDeleteFramebuffers(1, &framebuffer);
             glDeleteTextures(1, &source);
@@ -159,7 +165,8 @@ bool valid_plane(int width, int height, int stride, size_t length) {
     if (stride < 0 || stride % 4 || static_cast<size_t>(stride) < row_bytes) {
         return false;
     }
-    return length >= static_cast<size_t>(height - 1) * static_cast<size_t>(stride) + row_bytes;
+    const auto pitch = static_cast<size_t>(stride);
+    return length >= row_bytes && static_cast<size_t>(height - 1) <= (length - row_bytes) / pitch;
 }
 
 bool matrix_columns(const double *m, GLfloat *columns) {
@@ -174,23 +181,16 @@ bool matrix_columns(const double *m, GLfloat *columns) {
         return false;
     }
     double a[9]{};
+    // Preserve ordinary pixel translations while validating the actual
+    // float32 coefficients that will reach the shader.
+    const double chosen_scale = scale < 1e6 && scale > 1e-6 ? 1.0 : scale;
     for (int i = 0; i < 9; ++i) {
-        a[i] = m[i] / scale;
-        columns[(i % 3)*3 + i/3] = static_cast<GLfloat>(a[i]);
+        columns[(i % 3)*3 + i/3] = static_cast<GLfloat>(m[i] / chosen_scale);
+        a[i] = static_cast<double>(columns[(i % 3)*3 + i/3]) / (scale / chosen_scale);
     }
     const double determinant = a[0]*(a[4]*a[8] - a[5]*a[7])
         - a[1]*(a[3]*a[8] - a[5]*a[6]) + a[2]*(a[3]*a[7] - a[4]*a[6]);
-    if (std::abs(determinant) <= std::numeric_limits<double>::epsilon()) {
-        return false;
-    }
-    // Keep the usual pixel-scale affine coefficients intact so exact integer
-    // translations also remain exactly representable in the shader.
-    if (scale < 1e6 && scale > 1e-6) {
-        for (int i = 0; i < 9; ++i) {
-            columns[(i % 3)*3 + i/3] = static_cast<GLfloat>(m[i]);
-        }
-    }
-    return true;
+    return std::abs(determinant) > std::numeric_limits<double>::epsilon();
 }
 
 }  // namespace
@@ -244,6 +244,28 @@ extern "C" int evs_create(int width, int height, int require_v3d, evs_warp **out
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || glGetError()) {
             return fail(EVS_GL, error, size, "Failed to allocate GLES textures or complete framebuffer");
         }
+#ifdef EVS_PBO_EXPERIMENT
+        glGenBuffers(1, &ctx->pixel_pack);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, ctx->pixel_pack);
+        glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(width)*height*4, nullptr, GL_STREAM_READ);
+        if (!ctx->pixel_pack || glGetError() != GL_NO_ERROR) {
+            return fail(EVS_GL, error, size, "Could not allocate experiment pixel-pack buffer");
+        }
+        ctx->graphics_info += " / mapped PBO";
+#else
+        ctx->graphics_info += " / client readback";
+#endif
+        GLint extension_count = 0;
+        glGetIntegerv(GL_NUM_EXTENSIONS, &extension_count);
+        bool timer_supported = false;
+        for (GLint i = 0; i < extension_count; ++i) {
+            const auto *name = reinterpret_cast<const char *>(glGetStringi(GL_EXTENSIONS, static_cast<GLuint>(i)));
+            if (name && std::strcmp(name, "GL_EXT_disjoint_timer_query") == 0) {
+                timer_supported = true;
+                break;
+            }
+        }
+        ctx->graphics_info += timer_supported ? " / disjoint timer query exposed" : " / no disjoint timer query";
         glViewport(0, 0, width, height);
         glDisable(GL_DITHER);
         glBindTexture(GL_TEXTURE_2D, ctx->source);
@@ -290,8 +312,31 @@ extern "C" int evs_process(evs_warp *ctx, uint64_t id, int input_format, const u
     glUniformMatrix3fv(ctx->transform, 1, GL_FALSE, columns);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     const auto submitted = Clock::now();
+#ifdef EVS_PBO_EXPERIMENT
+    const size_t row_bytes = static_cast<size_t>(ctx->width)*4;
+    const size_t bytes = row_bytes * static_cast<size_t>(ctx->height);
+    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+    glReadPixels(0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    const auto *mapped = static_cast<const uint8_t *>(
+        glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes), GL_MAP_READ_BIT));
+    if (!mapped) {
+        return fail(EVS_GL, error, size, "Could not map GPU pixel-pack buffer");
+    }
+    if (row_bytes == static_cast<size_t>(output_stride)) {
+        std::memcpy(output, mapped, bytes);
+    } else {
+        for (int row = 0; row < ctx->height; ++row) {
+            std::memcpy(output + static_cast<size_t>(row)*static_cast<size_t>(output_stride),
+                        mapped + static_cast<size_t>(row)*row_bytes, row_bytes);
+        }
+    }
+    if (glUnmapBuffer(GL_PIXEL_PACK_BUFFER) != GL_TRUE) {
+        return fail(EVS_GL, error, size, "GPU pixel-pack buffer lost contents");
+    }
+#else
     glPixelStorei(GL_PACK_ROW_LENGTH, output_stride/4);
     glReadPixels(0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, output);
+#endif
     const auto read = Clock::now();
     if (const auto code = glGetError(); code != GL_NO_ERROR) {
         char message[100]{};
@@ -301,3 +346,92 @@ extern "C" int evs_process(evs_warp *ctx, uint64_t id, int input_format, const u
     *timing = {id, elapsed(start, uploaded), elapsed(uploaded, submitted), elapsed(submitted, read)};
     return EVS_OK;
 }
+
+#ifdef EVS_PBO_EXPERIMENT
+#include <array>
+#include <vector>
+
+/* Development probe only. A bounded ring is evaluated outside the live
+ * pipeline so its extra buffering cannot change live latency or ownership. */
+extern "C" int evs_pbo_ring_probe(evs_warp *ctx, int depth, int count, uint64_t *nanoseconds) {
+    if (!ctx || ctx->owner != std::this_thread::get_id() || !nanoseconds
+        || depth < 1 || depth > 2 || count < depth || count > 10000) {
+        return EVS_INVALID;
+    }
+    struct Ring {
+        std::array<GLuint, 2> buffers{};
+        std::array<GLsync, 2> fences{};
+        GLuint restore;
+        ~Ring() {
+            for (auto sync : fences) {
+                if (sync) {
+                    glDeleteSync(sync);
+                }
+            }
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, restore);
+            glDeleteBuffers(2, buffers.data());
+        }
+    } ring{{}, {}, ctx->pixel_pack};
+    try {
+        const auto bytes = static_cast<size_t>(ctx->width)*static_cast<size_t>(ctx->height)*4;
+        std::vector<uint8_t> source(bytes, 93), destination(bytes);
+        glGenBuffers(depth, ring.buffers.data());
+        for (int i = 0; i < depth; ++i) {
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, ring.buffers[static_cast<size_t>(i)]);
+            glBufferData(GL_PIXEL_PACK_BUFFER, static_cast<GLsizeiptr>(bytes), nullptr, GL_STREAM_READ);
+        }
+        if (glGetError() != GL_NO_ERROR) {
+            return EVS_GL;
+        }
+        const GLfloat identity[] = {1,0,0, 0,1,0, 0,0,1};
+        glUniformMatrix3fv(ctx->transform, 1, GL_FALSE, identity);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        const auto consume = [&](int id) {
+            const auto slot = static_cast<size_t>(id % depth);
+            const auto sync = ring.fences[slot];
+            if (!sync) {
+                return false;
+            }
+            const auto waited = glClientWaitSync(sync, GL_SYNC_FLUSH_COMMANDS_BIT, 1000000000);
+            if (waited != GL_ALREADY_SIGNALED && waited != GL_CONDITION_SATISFIED) {
+                return false;
+            }
+            glDeleteSync(sync);
+            ring.fences[slot] = nullptr;
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, ring.buffers[slot]);
+            const auto *mapped = glMapBufferRange(GL_PIXEL_PACK_BUFFER, 0, static_cast<GLsizeiptr>(bytes),
+                                                  GL_MAP_READ_BIT);
+            if (!mapped) {
+                return false;
+            }
+            std::memcpy(destination.data(), mapped, bytes);
+            return glUnmapBuffer(GL_PIXEL_PACK_BUFFER) == GL_TRUE && destination[0] == id % 251
+                && destination[1] == 93 && destination[3] == 255 && destination[bytes-1] == 255;
+        };
+        const auto start = Clock::now();
+        for (int id = 0; id < count; ++id) {
+            if (id >= depth && !consume(id-depth)) {
+                return EVS_GL;
+            }
+            source[0] = static_cast<uint8_t>(id % 251);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ctx->width, ctx->height,
+                            GL_RGBA, GL_UNSIGNED_BYTE, source.data());
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            const auto slot = static_cast<size_t>(id % depth);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, ring.buffers[slot]);
+            glReadPixels(0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            ring.fences[slot] = glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        }
+        for (int id = count-depth; id < count; ++id) {
+            if (!consume(id)) {
+                return EVS_GL;
+            }
+        }
+        *nanoseconds = elapsed(start, Clock::now());
+        return glGetError() == GL_NO_ERROR ? EVS_OK : EVS_GL;
+    } catch (const std::exception &) {
+        return EVS_GL;
+    }
+}
+#endif

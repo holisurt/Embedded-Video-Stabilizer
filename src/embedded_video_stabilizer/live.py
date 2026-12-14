@@ -43,7 +43,7 @@ def run_live(
 
     def log_camera(frame: CameraFrame, status: str) -> None:
         camera_csv.writerow((frame.frame_id, frame.camera_sequence, frame.sensor_timestamp_ns,
-                             frame.exposure_us, frame.host_observation_ns, frame.scaler_crop, status))
+                             frame.exposure_us, frame.host_observation_ns, frame.scaler_crop, status, frame.copy_ns))
 
     def log_imu(observation: ImuObservation, status: str) -> None:
         imu_csv.writerow((observation.sample_id, observation.ready_observed_ns, observation.read_start_ns,
@@ -81,7 +81,7 @@ def run_live(
             sensor_file = stack.enter_context((target / "camera.csv").open("x", newline="", encoding="utf-8"))
             camera_csv = csv.writer(sensor_file)
             camera_csv.writerow(("frame_id", "camera_sequence", "sensor_timestamp_ns", "exposure_us",
-                                 "host_observation_ns", "scaler_crop", "status"))
+                                 "host_observation_ns", "scaler_crop", "status", "capture_copy_ns"))
             consumer = stack.enter_context(FrameConsumer(
                 target, config, library=library, backend="egl_gles" if diagnostic else "bypass",
                 hardware_encode=encoder, preview=preview,
@@ -127,6 +127,7 @@ def run_live(
             "sequence_gaps": gaps, "sequence_non_monotonic": seq_reversals,
             "observed_queue_high_water": camera.peak, "queue_drops": camera.dropped,
             "sensor_to_observation": percentiles_ns(h-s for h, s in zip(host_times, cam_timestamps)),
+            "capture_copy": percentiles_ns(int(row["capture_copy_ns"]) for row in logs),
             "negative_host_sensor_differences": sum(h < s for h, s in zip(host_times, cam_timestamps)),
             "first_host_observation_ns": host_times[0] if host_times else None,
             "last_host_observation_ns": host_times[-1] if host_times else None,

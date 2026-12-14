@@ -8,7 +8,7 @@ from itertools import zip_longest
 from pathlib import Path
 import signal
 from threading import Event
-from time import perf_counter, sleep
+from time import perf_counter, perf_counter_ns, sleep
 
 import cv2
 
@@ -66,13 +66,16 @@ def run_synthetic(
     capacity = profile["runtime"]["frame_queue_capacity"]
     poses = None
     smoother = None
+    orientation_init_ns = 0
     if not geometry_only:
+        started = perf_counter_ns()
         trajectory = integrate_gyro(replay.gyro, replay.alignment, R_ci=replay.calibration.R_ci,
                                     bias=replay.calibration.bias)
         poses = trajectory.at(replay.frame_timestamps_ns, clock=replay.alignment.camera,
                               max_gap_ns=replay.max_frame_gap_ns)
         smoother = OrientationSmoother(lookahead_frames=config["lookahead_frames"],
                                        strength=config["strength"], queue_capacity=capacity)
+        orientation_init_ns = perf_counter_ns()-started
     cpu_only = backend == "cpu_reference"
     if encoded and (cpu_only or allow_host_renderer):
         raise ValueError("Hardware encode verification requires V3D-processed frames")
@@ -92,10 +95,12 @@ def run_synthetic(
             if fid != pose.frame_id:
                 raise RuntimeError("Synthetic replay frame/pose lineage differs")
             timestamp = replay.frame_timestamps_ns[fid]
+            start_request = perf_counter_ns()
             request = rotation_warp(replay.calibration, pose.measured, pose.smoothed, zoom=config["crop_zoom"])
+            request_ns = perf_counter_ns()-start_request
             fraction = consumer.emit(frame.pixels, frame_id=fid, sensor_ns=timestamp, request=request,
                                      measure_mask=True, phase=phase, decode_ns=frame.decode_ns,
-                                     input_conversion_ns=frame.convert_ns)
+                                     input_conversion_ns=frame.convert_ns, pose_request_ns=request_ns)
             writer.writerow((fid, timestamp, frame_pts_ns(fid, fps), *pose.measured, *pose.smoothed, fraction))
 
         begin = perf_counter()
@@ -144,6 +149,7 @@ def run_synthetic(
         "paced": paced, "initialization_s": begin-(clock.started_ns/1e9),
         "lookahead_frames": 0 if geometry_only else config["lookahead_frames"],
         "lookahead_ms": 0 if geometry_only else config["lookahead_frames"]*1000/fps,
+        "orientation_init_ns": orientation_init_ns,
         "processing_wall_s": duration["wall_s"], "processing_frames_per_s": consumer.processed/duration["wall_s"],
         "metrics": duration, "output": output, "backend": backend, "revision": profile_git_state(),
         "encoding": "h264_v4l2m2m bcm2835-codec" if encoded else "none",

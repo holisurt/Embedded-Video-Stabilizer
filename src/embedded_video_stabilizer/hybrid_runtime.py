@@ -20,6 +20,7 @@ FRAME_FIELDS = (
     "frame_id", "sensor_timestamp_ns", "output_index", "container_pts_ns", "phase", "queue_wait_ns",
     "decode_ns", "input_conversion_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns", "readback_ns", "conversion_ns",
     "submission_ns", "after_processing_ns", "host_transport_ns", "invalid_fraction",
+    "warp_bridge_ns", "pose_request_ns",
 )
 
 
@@ -46,8 +47,9 @@ class FrameConsumer:
         self.processed = 0
         self.first_emit_ns: int | None = None
         self.closed_ns: int | None = None
-        self.t0: int | None = None
-        self.t1: int | None = None
+        self.last_frame_id: int | None = None
+        self.last_sensor_ns: int | None = None
+        self.metadata_io_ns = 0
 
     def __enter__(self) -> "FrameConsumer":
         with ExitStack() as stack:
@@ -71,7 +73,12 @@ class FrameConsumer:
         self, frame: np.ndarray, *, frame_id: int, sensor_ns: int, request: WarpRequest | None = None,
         observed_ns: int | None = None, label: str | None = None, measure_mask: bool = False,
         phase: str = "steady", decode_ns: int | None = None, input_conversion_ns: int | None = None,
+        pose_request_ns: int | None = None,
     ) -> float | None:
+        if (self.last_frame_id is not None and frame_id <= self.last_frame_id) or (
+            self.last_sensor_ns is not None and sensor_ns <= self.last_sensor_ns
+        ):
+            raise ValueError("Frame IDs and sensor timestamps must increase")
         record = {"frame_id": frame_id, "sensor_timestamp_ns": sensor_ns,
                   "output_index": self.processed, "phase": phase}
         if self.encoder:
@@ -85,7 +92,10 @@ class FrameConsumer:
         if self.gpu:
             if request is None:
                 raise ValueError("A GPU frame requires its WarpRequest")
+            begin_bridge = perf_counter_ns()
             output, timing = self.gpu.process(frame, request, frame_id=frame_id)
+            record["warp_bridge_ns"] = (perf_counter_ns()-begin_bridge
+                                        - timing.upload_submit_ns-timing.draw_submit_ns-timing.readback_ns)
             record.update(timing.as_dict())
             if measure_mask:
                 invalid_fraction = 1 - np.count_nonzero(output[..., 3]) / output[..., 3].size
@@ -99,7 +109,7 @@ class FrameConsumer:
         else:
             output = frame
         record["warp_ns"] = perf_counter_ns() - started
-        record.update(decode_ns=decode_ns, input_conversion_ns=input_conversion_ns)
+        record.update(decode_ns=decode_ns, input_conversion_ns=input_conversion_ns, pose_request_ns=pose_request_ns)
         record["invalid_fraction"] = invalid_fraction
         if label and (self.encoder or self.preview):
             paint_label(output, label)
@@ -108,13 +118,13 @@ class FrameConsumer:
         if self.preview:
             self.preview.submit(output)
         processed_ns = boottime_ns()
-        if self.t0 is None:
-            self.t0 = processed_ns
-        self.t1 = processed_ns
         record["after_processing_ns"] = processed_ns
         if observed_ns is not None:
             record["host_transport_ns"] = processed_ns-observed_ns
+        metadata_start = perf_counter_ns()
         self._csv.writerow(record)
+        self.metadata_io_ns += perf_counter_ns()-metadata_start
+        self.last_frame_id, self.last_sensor_ns = frame_id, sensor_ns
         self.processed += 1
         return invalid_fraction
 
@@ -125,7 +135,8 @@ class FrameConsumer:
     def summary(self) -> dict:
         records = list(rows(self.target / "pipeline_frames.csv"))
         stage_names = ("queue_wait_ns", "decode_ns", "input_conversion_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns",
-                       "readback_ns", "conversion_ns", "submission_ns", "host_transport_ns")
+                       "readback_ns", "conversion_ns", "submission_ns", "host_transport_ns",
+                       "warp_bridge_ns", "pose_request_ns")
         stages = {stage: percentiles_ns(int(row[stage]) for row in records if row[stage])
                   for stage in stage_names}
         timing = intervals([int(row["after_processing_ns"]) for row in records], gap_ns=50_000_000)
@@ -137,6 +148,7 @@ class FrameConsumer:
             total_from_first_frame_s = (self.closed_ns-self.first_emit_ns)/1e9
             encode = {
                 "device": "/dev/video11", "driver": "bcm2835-codec", "input": "I420 tightly packed",
+                "i420_backend": self.encoder.converter.backend,
                 "submitted_frames": self.encoder.submitted, "decoded_frames": self.processed,
                 "drain_ns": self.encoder.drain_ns, "verified_stream": info,
                 "completion_observations": self.encoder.completion_summary(),
@@ -147,7 +159,8 @@ class FrameConsumer:
         return {
             "renderer": self.renderer, "graphics_info": self.graphics_info, "processed_frames": self.processed,
             "frame_completion_intervals": timing, "steady_completion_intervals": steady,
-            "drain_frames": sum(row["phase"] == "drain" for row in records), "stages": stages, "h264": encode,
+            "drain_frames": sum(row["phase"] == "drain" for row in records), "stages": stages,
+            "ledger_write_total_ns": self.metadata_io_ns, "h264": encode,
             "preview": None if not self.preview else {key: getattr(self.preview, key)
                                                      for key in ("submitted", "dropped", "failed")},
         }

@@ -5,6 +5,10 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
+import numpy as np
+
+from embedded_video_stabilizer.gpu import NativeWarp
+from embedded_video_stabilizer.stab.warp import WarpRequest
 
 from embedded_video_stabilizer.config import load_config
 from embedded_video_stabilizer.hybrid import run_synthetic
@@ -36,3 +40,20 @@ class HybridBridgeTest(unittest.TestCase):
             self.assertIsNotNone(report["output"]["stages"]["decode_ns"])
             self.assertEqual(report["output"]["drain_frames"], 15)
             self.assertEqual([int(row["frame_id"]) for row in rows(output / "orientations.csv")], list(range(30)))
+
+
+    @unittest.skipUnless(os.getenv("EVS_NATIVE_LIBRARY"), "Build native backend and set EVS_NATIVE_LIBRARY")
+    def test_padded_input_bounds_and_channel_identity(self):
+        size = (80, 48)
+        storage = np.zeros((48, 88, 4), dtype=np.uint8)
+        pixels = storage[:, :80, :]
+        pixels[:] = [20, 80, 160, 17]
+        request = WarpRequest(size, np.eye(3))
+        with NativeWarp(Path(os.environ["EVS_NATIVE_LIBRARY"]), size,
+                        require_v3d="EVS_REQUIRE_V3D" in os.environ) as native:
+            frame, _ = native.process(pixels, request, frame_id=0)
+            np.testing.assert_array_equal(frame[..., :3], pixels[..., :3])
+            self.assertTrue(np.all(frame[..., 3] == 255))
+            bad = np.lib.stride_tricks.as_strided(pixels, shape=pixels.shape, strides=(360, 4, 1))
+            with self.assertRaisesRegex(ValueError, "storage extent"):
+                native.process(bad, request, frame_id=1)

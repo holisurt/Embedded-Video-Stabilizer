@@ -23,6 +23,7 @@ class CameraFrame:
     host_observation_ns: int
     scaler_crop: tuple[int, int, int, int] | None
     pixels: NDArray[np.uint8]
+    copy_ns: int = 0
 
 
 class CameraSource:
@@ -106,14 +107,16 @@ class CameraSource:
                 if (mapped.array.shape != (height, width, 4) or mapped.array.dtype != np.uint8
                         or mapped.array.strides != (self.configuration["main"]["stride"], 4, 1)):
                     raise RuntimeError(f"Unexpected camera plane: {mapped.array.shape}, {mapped.array.strides}")
+                copy_start = boottime_ns()
                 pixels = mapped.array.copy(order="C")
+                copy_ns = boottime_ns()-copy_start
             crop = metadata.get("ScalerCrop")
             if hasattr(crop, "x"):
                 crop = (crop.x, crop.y, crop.width, crop.height)
             elif crop is not None:
                 crop = tuple(crop)
             record = CameraFrame(self.captured, sequence, sensor_ns, int(metadata["ExposureTime"]),
-                                 observed_ns, crop, pixels)
+                                 observed_ns, crop, pixels, copy_ns)
             self.captured += 1
             status = "queued"
             try:

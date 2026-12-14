@@ -1,0 +1,163 @@
+"""Injected Day 2+ failures. These tests do not open physical devices."""
+
+import os
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+from unittest import TestCase
+from unittest.mock import patch
+
+import numpy as np
+
+from embedded_video_stabilizer.encode import HardwareEncoder
+from embedded_video_stabilizer.hybrid_runtime import FrameConsumer
+from embedded_video_stabilizer.replay_prefetch import ReplayDecoder
+
+
+class RuntimeHardeningTest(TestCase):
+    def test_encoder_reaps_child_if_selector_initialization_fails(self):
+        with TemporaryDirectory() as directory:
+            enc = HardwareEncoder(Path(directory) / "output.mp4", (16, 16), fps=30, bitrate=1000)
+            real_popen = subprocess.Popen
+            children = []
+
+            def fake_popen(_args, **kwargs):
+                child = real_popen([sys.executable, "-c", "import time; time.sleep(30)"], **kwargs)
+                children.append(child)
+                return child
+
+            try:
+                with patch("embedded_video_stabilizer.encode.subprocess.Popen", fake_popen), patch(
+                    "embedded_video_stabilizer.encode.DefaultSelector", side_effect=OSError("injected selector error")
+                ):
+                    with self.assertRaisesRegex(OSError, "selector"):
+                        enc.__enter__()
+                self.assertIsNotNone(children[0].poll(), "partially initialized encoder left a live child")
+                self.assertTrue(children[0].stdin.closed)
+                self.assertTrue(children[0].stdout.closed)
+            finally:
+                for child in children:
+                    if child.poll() is None:
+                        child.kill()
+                        child.wait()
+                    child.stdin.close()
+                    child.stdout.close()
+
+    def test_encoder_reports_zero_progress_write(self):
+        enc = HardwareEncoder(Path("unused.mp4"), (16, 16), fps=30, bitrate=1000)
+        enc._fd = -1
+        with patch("embedded_video_stabilizer.encode.os.write", return_value=0), patch(
+            "embedded_video_stabilizer.encode.monotonic", side_effect=[0, 6]
+        ):
+            with self.assertRaisesRegex(RuntimeError, "no progress"):
+                enc.submit(np.zeros((16, 16, 4), dtype=np.uint8))
+
+    def test_frame_ledger_rejects_duplicate_ids_and_reversed_timestamps(self):
+        config = {"camera": {"width": 16, "height": 16, "target_fps": 30}}
+        with TemporaryDirectory() as directory:
+            with FrameConsumer(Path(directory), config, library=None, backend="bypass",
+                               hardware_encode=False) as consumer:
+                frame = np.zeros((16, 16, 4), dtype=np.uint8)
+                consumer.emit(frame, frame_id=5, sensor_ns=10)
+                with self.assertRaisesRegex(ValueError, "increase"):
+                    consumer.emit(frame, frame_id=5, sensor_ns=11)
+                with self.assertRaisesRegex(ValueError, "increase"):
+                    consumer.emit(frame, frame_id=6, sensor_ns=9)
+                self.assertEqual(consumer.processed, 1)
+
+    def test_output_storage_error_propagates_and_consumer_can_reopen(self):
+        config = {"camera": {"width": 16, "height": 16, "target_fps": 30}}
+        with TemporaryDirectory() as directory:
+            target = Path(directory)
+            (target / "pipeline_frames.csv").mkdir()
+            consumer = FrameConsumer(target, config, library=None, backend="bypass", hardware_encode=False)
+            with self.assertRaises(OSError):
+                with consumer:
+                    self.fail("storage setup should fail before the run")
+            os.rmdir(target / "pipeline_frames.csv")
+            with consumer:
+                self.assertEqual(consumer.processed, 0)
+
+    def test_replay_worker_stops_with_a_full_queue(self):
+        def frames(*_args):
+            while True:
+                yield np.zeros((16, 16, 3), dtype=np.uint8)
+
+        with patch("embedded_video_stabilizer.replay_prefetch.decode_video", frames):
+            with ReplayDecoder(Path("unused.mp4"), (16, 16), fps=30, capacity=1) as decoder:
+                decoder.frames.get(timeout=2)
+        self.assertFalse(decoder._thread.is_alive())
+        self.assertLessEqual(decoder.peak, 1)
+
+
+    def test_encoder_backpressure_has_bounded_timeout(self):
+        enc = HardwareEncoder(Path("unused.mp4"), (16, 16), fps=30, bitrate=1000)
+        enc._fd = -1
+        from unittest.mock import Mock
+        enc._selector = Mock()
+        enc._selector.select.return_value = []
+        with patch("embedded_video_stabilizer.encode.os.write", side_effect=BlockingIOError):
+            with self.assertRaisesRegex(TimeoutError, "backpressure"):
+                enc.submit(np.zeros((16, 16, 4), dtype=np.uint8))
+        enc._selector.select.assert_called_once()
+        self.assertEqual(enc.submitted, 0)
+
+    def test_encoder_closed_subprocess_pipe_is_reported(self):
+        enc = HardwareEncoder(Path("unused.mp4"), (16, 16), fps=30, bitrate=1000)
+        enc._fd = -1
+        with patch("embedded_video_stabilizer.encode.os.write", side_effect=BrokenPipeError):
+            with self.assertRaisesRegex(RuntimeError, "closed its input"):
+                enc.submit(np.zeros((16, 16, 4), dtype=np.uint8))
+        self.assertEqual(enc.submitted, 0)
+
+    def test_imu_register_read_failure_stops_and_closes_bus(self):
+        from contextlib import AbstractContextManager
+        from types import SimpleNamespace
+        from embedded_video_stabilizer.imu.mpu6050 import Mpu6050Source
+        closed = []
+
+        class FailedBus(AbstractContextManager):
+            def __init__(self, _number):
+                pass
+
+            def read_byte_data(self, *_args):
+                raise OSError("injected I2C failure")
+
+            def __exit__(self, *_exc):
+                closed.append(True)
+
+        with patch.dict(sys.modules, {"smbus2": SimpleNamespace(SMBus=FailedBus)}):
+            with self.assertRaisesRegex(RuntimeError, "startup failed") as result:
+                with Mpu6050Source(observe=lambda *_args: None):
+                    self.fail("I2C failure was not propagated")
+        self.assertIsInstance(result.exception.__cause__, OSError)
+        self.assertEqual(closed, [True])
+
+    def test_sustained_watchdog_baseline_and_safety_limits(self):
+        from scripts.reliability_pi_day2x import GIB, safety_reason
+
+        self.assertIsNone(safety_reason(50, 0x10000, 0x10000, 3*GIB, 240_000, 240_000))
+        self.assertIn("thermal", safety_reason(50, 0x10000, 0, 3*GIB, 240_000, None))
+        self.assertIn("75", safety_reason(75, 0, 0, 3*GIB, 240_000, None))
+        self.assertIn("GiB", safety_reason(50, 0, 0, GIB-1, 240_000, None))
+        self.assertIn("RSS", safety_reason(50, 0, 0, 3*GIB, 600_000, 240_000))
+
+    def test_color_conversion_preserves_chromatic_order_and_planes(self):
+        from embedded_video_stabilizer.encode.i420 import I420Converter
+
+        red = np.empty((16, 16, 4), dtype=np.uint8)
+        red[:] = [0, 0, 255, 0]
+        for backend in ("opencv", "libyuv"):
+            with self.subTest(backend=backend):
+                try:
+                    converter = I420Converter((16, 16), backend)
+                except OSError as error:
+                    if backend == "libyuv" and not os.getenv("EVS_REQUIRE_LIBYUV"):
+                        continue
+                    raise error
+                flat = converter.convert(red).ravel()
+                np.testing.assert_allclose(flat[:256], 82, atol=1)
+                np.testing.assert_allclose(flat[256:320], 90, atol=1)
+                np.testing.assert_allclose(flat[320:], 240, atol=1)
+                self.assertIs(converter.convert(red), converter.output)

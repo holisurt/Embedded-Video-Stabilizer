@@ -7,6 +7,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from embedded_video_stabilizer.stab.warp import WarpRequest
+from embedded_video_stabilizer.sync import integer
 
 
 class NativeTiming(c.Structure):
@@ -23,11 +24,13 @@ class NativeWarp:
 
     def __init__(self, library: Path, size: tuple[int, int], *, require_v3d: bool = True) -> None:
         self.library = c.CDLL(str(library.resolve()))
-        self.size = size
+        self.size = tuple(integer(dimension, "GPU dimension") for dimension in size)
+        if len(self.size) != 2 or any(not 0 < dimension < 2**31 for dimension in self.size):
+            raise ValueError("GPU dimensions exceed the signed C ABI range")
         self.require_v3d = require_v3d
         self._handle = c.c_void_p()
         self._error = c.create_string_buffer(1024)
-        self._output = np.empty((size[1], size[0], 4), dtype=np.uint8)
+        self._output: NDArray[np.uint8] | None = None
         self.library.evs_create.argtypes = [
             c.c_int, c.c_int, c.c_int, c.POINTER(c.c_void_p), c.c_char_p, c.c_size_t,
         ]
@@ -47,6 +50,11 @@ class NativeWarp:
             raise RuntimeError("Native warp context is already active")
         self._check(self.library.evs_create(*self.size, int(self.require_v3d), c.byref(self._handle),
                                             self._error, len(self._error)))
+        try:
+            self._output = np.empty((self.size[1], self.size[0], 4), dtype=np.uint8)
+        except BaseException:
+            self.__exit__()
+            raise
         return self
 
     @property
@@ -71,15 +79,26 @@ class NativeWarp:
         self, frame: NDArray[np.uint8], request: WarpRequest, *, frame_id: int
     ) -> tuple[NDArray[np.uint8], NativeTiming]:
         width, height = self.size
-        if (not self._handle or request.image_size_px != self.size
+        if (self._output is None or not self._handle or request.image_size_px != self.size
                 or frame.shape != (height, width, 4) or frame.dtype != np.uint8
-                or frame.strides[1:] != (4, 1) or frame.strides[0] < width*4):
+                or frame.strides[1:] != (4, 1) or not width*4 <= frame.strides[0] < 2**31
+                or frame.strides[0] % 4):
             raise ValueError("Native warp requires matching geometry and positive BGRX plane strides")
         if not 0 <= frame_id < 2**64:
             raise ValueError("Native frame ID exceeds uint64 range")
         inverse = np.ascontiguousarray(request.output_to_source, dtype=np.float64)
         timing = NativeTiming()
         input_length = (height-1)*frame.strides[0] + width*4
+        if not frame.flags.owndata:
+            owner = frame
+            while isinstance(owner.base, np.ndarray):
+                owner = owner.base
+            try:
+                storage = owner if owner.flags.owndata else np.frombuffer(owner.base, dtype=np.uint8)
+            except (TypeError, ValueError, BufferError) as error:
+                raise ValueError("GPU plane storage extent cannot be verified") from error
+            if not 0 <= frame.ctypes.data-storage.ctypes.data <= storage.nbytes-input_length:
+                raise ValueError("GPU plane exceeds its backing buffer")
         self._check(self.library.evs_process(
             self._handle, frame_id, 1, frame.ctypes.data, input_length, frame.strides[0],
             2, self._output.ctypes.data, self._output.nbytes, self._output.strides[0],
@@ -93,3 +112,4 @@ class NativeWarp:
             if status:
                 raise RuntimeError(f"Native context cleanup failed with status {status}")
             self._handle = c.c_void_p()
+            self._output = None

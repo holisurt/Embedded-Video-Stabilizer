@@ -10,9 +10,10 @@ import subprocess
 from threading import Thread
 from time import CLOCK_BOOTTIME, clock_gettime_ns, monotonic, perf_counter_ns
 
-import cv2
 import numpy as np
 from numpy.typing import NDArray
+
+from embedded_video_stabilizer.encode.i420 import I420Converter
 
 
 class HardwareEncoder:
@@ -27,7 +28,7 @@ class HardwareEncoder:
         self.progress_error: Exception | None = None
         self.submitted = 0
         self.drain_ns = 0
-        self._i420 = np.empty((size[1] * 3 // 2, size[0]), dtype=np.uint8)
+        self.converter = I420Converter(size, os.environ.get("EVS_I420_BACKEND", "opencv"))
 
     def __enter__(self) -> "HardwareEncoder":
         width, height = self.size
@@ -40,12 +41,23 @@ class HardwareEncoder:
                 "-num_output_buffers", "8", "-num_capture_buffers", "8",
                 "-b:v", str(self.bitrate), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.target),
             ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0)
-        self._fd = self._process.stdin.fileno()
-        os.set_blocking(self._fd, False)
-        self._selector = DefaultSelector()
-        self._selector.register(self._fd, EVENT_WRITE)
-        self._progress_thread = Thread(target=self._read_progress, name="ffmpeg-progress")
-        self._progress_thread.start()
+        selector = None
+        try:
+            self._fd = self._process.stdin.fileno()
+            os.set_blocking(self._fd, False)
+            selector = DefaultSelector()
+            selector.register(self._fd, EVENT_WRITE)
+            self._selector = selector
+            self._progress_thread = Thread(target=self._read_progress, name="ffmpeg-progress")
+            self._progress_thread.start()
+        except BaseException:
+            if selector is not None:
+                selector.close()
+            self._process.kill()
+            self._process.wait()
+            self._process.stdin.close()
+            self._process.stdout.close()
+            raise
         return self
 
     def _read_progress(self) -> None:
@@ -94,9 +106,9 @@ class HardwareEncoder:
         started = perf_counter_ns()
         if self.first_submit_boottime_ns is None:
             self.first_submit_boottime_ns = clock_gettime_ns(CLOCK_BOOTTIME)
-        cv2.cvtColor(bgra, cv2.COLOR_BGRA2YUV_I420, dst=self._i420)
+        i420 = self.converter.convert(bgra)
         converted = perf_counter_ns()
-        payload = memoryview(self._i420).cast("B")
+        payload = memoryview(i420).cast("B")
         deadline = monotonic() + 5
         while payload:
             try:
@@ -107,6 +119,8 @@ class HardwareEncoder:
             except BrokenPipeError as error:
                 raise RuntimeError(f"Hardware encoder closed its input. See {self.log}") from error
             else:
+                if written <= 0:
+                    raise RuntimeError(f"Hardware encoder pipe made no progress. See {self.log}")
                 payload = payload[written:]
             if payload and monotonic() >= deadline:
                 raise TimeoutError(f"Hardware encoder frame submission exceeded 5 s. See {self.log}")
@@ -140,13 +154,14 @@ class HardwareEncoder:
 
 
 def verify_video(path: Path, *, size: tuple[int, int], fps: int, frames: int) -> dict:
+    verify_timeout = max(180, 60 + frames / fps)
     subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
-                   check=True, timeout=180)
+                   check=True, timeout=verify_timeout)
     result = subprocess.run([
         "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
         "stream=codec_name,width,height,coded_width,coded_height,avg_frame_rate,nb_read_frames,bit_rate:format=size",
         "-of", "json", str(path),
-    ], check=True, capture_output=True, text=True, timeout=180)
+    ], check=True, capture_output=True, text=True, timeout=verify_timeout)
     info = json.loads(result.stdout)
     stream = info["streams"][0]
     if (
