@@ -14,7 +14,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from embedded_video_stabilizer.calibration import Calibration, load_calibration
-from embedded_video_stabilizer.imu import GyroSample, GyroSeries
+from embedded_video_stabilizer.imu import IMU_GAP_NS, GyroSample, GyroSeries
 from embedded_video_stabilizer.sync import (
     ClockAlignment, ClockDomain, DataStatus, FrameTimestamp, TimestampQuality, frame_times, integer,
 )
@@ -185,6 +185,9 @@ def load_replay(dataset: Path, config: dict) -> ReplayDataset:
         omega = tuple(float(row[f"g{axis}_rad_s"]) for axis in "xyz")
         gyro_samples.append(GyroSample(int(row["sample_id"]), int(row["timestamp_ns"]),
                                        omega, DataStatus(row["status"])))
-    gyro = GyroSeries(imu_clock, tuple(gyro_samples),
-                      integer(metadata["max_imu_gap_ns"], "Maximum gyro gap (ns)"))
+    imu_gap = integer(metadata["max_imu_gap_ns"], "Maximum gyro gap (ns)")
+    if status == "measured":
+        # A measured recording cannot authorize integration across a missing nominal observation.
+        imu_gap = min(imu_gap, IMU_GAP_NS-1)
+    gyro = GyroSeries(imu_clock, tuple(gyro_samples), imu_gap)
     return ReplayDataset(metadata, cal, timestamps, gyro, alignment, frame_gap)

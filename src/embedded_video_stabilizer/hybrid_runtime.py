@@ -20,7 +20,7 @@ FRAME_FIELDS = (
     "frame_id", "sensor_timestamp_ns", "output_index", "container_pts_ns", "phase", "queue_wait_ns",
     "decode_ns", "input_conversion_ns", "warp_ns", "upload_submit_ns", "draw_submit_ns", "readback_ns", "conversion_ns",
     "submission_ns", "after_processing_ns", "host_transport_ns", "invalid_fraction",
-    "warp_bridge_ns", "pose_request_ns",
+    "warp_bridge_ns", "pose_request_ns", "previous_ledger_write_ns",
 )
 
 
@@ -50,6 +50,7 @@ class FrameConsumer:
         self.last_frame_id: int | None = None
         self.last_sensor_ns: int | None = None
         self.metadata_io_ns = 0
+        self.previous_ledger_write_ns = None
 
     def __enter__(self) -> "FrameConsumer":
         with ExitStack() as stack:
@@ -121,9 +122,11 @@ class FrameConsumer:
         record["after_processing_ns"] = processed_ns
         if observed_ns is not None:
             record["host_transport_ns"] = processed_ns-observed_ns
+        record["previous_ledger_write_ns"] = self.previous_ledger_write_ns
         metadata_start = perf_counter_ns()
         self._csv.writerow(record)
-        self.metadata_io_ns += perf_counter_ns()-metadata_start
+        self.previous_ledger_write_ns = perf_counter_ns()-metadata_start
+        self.metadata_io_ns += self.previous_ledger_write_ns
         self.last_frame_id, self.last_sensor_ns = frame_id, sensor_ns
         self.processed += 1
         return invalid_fraction

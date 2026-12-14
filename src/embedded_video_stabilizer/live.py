@@ -2,13 +2,15 @@
 
 from contextlib import ExitStack
 import csv
+import os
 from pathlib import Path
 from threading import Event
-from time import monotonic, sleep
+from time import sleep
 
 from embedded_video_stabilizer.capture import CameraSource, CameraFrame, boottime_ns
 from embedded_video_stabilizer.hybrid_runtime import FrameConsumer
-from embedded_video_stabilizer.imu.mpu6050 import ImuObservation, Mpu6050Source, stationary_bias
+from embedded_video_stabilizer.imu import IMU_GAP_NS
+from embedded_video_stabilizer.imu.live_capture import ProcessImu, gc_trace, logged_imu, startup_bias
 from embedded_video_stabilizer.recording import rows
 from embedded_video_stabilizer.stab.warp import WarpRequest
 from embedded_video_stabilizer.telemetry import WorkloadClock, intervals, percentiles_ns
@@ -19,17 +21,33 @@ def summarize_imu_csv(path: Path, active_start: int, active_end: int) -> dict:
     """Keep numeric columns only, so a long capture does not retain raw CSV rows."""
     timestamps = []
     read_times = []
-    drops = 0
+    drops = missing_ids = starts_after_gap = 0
+    previous_id = None
     for row in rows(path):
         observed = int(row["ready_ns"])
         if active_start <= observed <= active_end:
+            if timestamps and observed-timestamps[-1] >= IMU_GAP_NS:
+                starts_after_gap += 1
+            if row.get("sample_id"):
+                sample_id = int(row["sample_id"])
+                if previous_id is not None:
+                    if sample_id <= previous_id:
+                        raise ValueError("IMU IDs must increase")
+                    missing_ids += sample_id-previous_id-1
+                previous_id = sample_id
             timestamps.append(observed)
             read_times.append(int(row["read_complete_ns"])-int(row["read_start_ns"]))
             drops += row["status"] != "queued"
+    timing = intervals(timestamps, gap_ns=IMU_GAP_NS)
     return {
-        **intervals(timestamps, gap_ns=10_000_000),
+        **timing,
         "read_time": percentiles_ns(read_times),
         "active_queue_drops": drops,
+        "missing_logged_sample_ids": missing_ids,
+        "intervals_at_or_over_10ms": starts_after_gap,
+        "continuous_observation": len(timestamps) >= 2 and not (
+            drops or missing_ids or starts_after_gap or timing["non_monotonic"]
+        ),
     }
 
 
@@ -58,43 +76,25 @@ def run_live(
     consumer = None
     imu = None
     active_start = boottime_ns()
+    imu_backend = os.environ.get("EVS_IMU_WORKER", "thread")
+    if imu_backend not in ("thread", "process"):
+        raise ValueError("EVS_IMU_WORKER must be thread or process")
+    timing = os.environ.get("EVS_IMU_TIMING") == "1"
 
     def log_camera(frame: CameraFrame, status: str) -> None:
         camera_csv.writerow((frame.frame_id, frame.camera_sequence, frame.sensor_timestamp_ns,
                              frame.exposure_us, frame.host_observation_ns, frame.scaler_crop, status, frame.copy_ns))
 
-    def log_imu(observation: ImuObservation, status: str) -> None:
-        imu_csv.writerow((observation.sample_id, observation.ready_observed_ns, observation.read_start_ns,
-                          observation.read_complete_ns, *observation.raw_counts, *observation.omega_rad_s, status))
-
     with ExitStack() as stack:
+        stack.enter_context(gc_trace(target / "timing_gc.csv", timing))
         if sensors != "camera":
-            imu_file = stack.enter_context((target / "imu.csv").open("x", newline="", encoding="utf-8"))
-            imu_csv = csv.writer(imu_file)
-            imu_csv.writerow(("sample_id", "ready_ns", "read_start_ns", "read_complete_ns", "ax_raw", "ay_raw",
-                              "az_raw", "temperature_raw", "gx_raw", "gy_raw", "gz_raw",
-                              "gx_rad_s", "gy_rad_s", "gz_rad_s", "status"))
             settings = config["imu"]
-            if settings["driver"] != "mpu6050":
-                raise ValueError("The live IMU source requires the selected MPU6050")
-            imu = stack.enter_context(Mpu6050Source(
-                bus=int(settings["device"].rsplit("-", 1)[-1]), address=int(settings["i2c_address"], 0),
-                observe=log_imu,
-            ))
-            # Warm up while draining the bounded queue, then use 200 consecutive observations.
-            warmup = monotonic() + 1.0
-            while monotonic() < warmup and not stop.is_set():
-                imu.get()
-            sample_window = []
-            while len(sample_window) < 200 and not stop.is_set():
-                sample_window.append(imu.get())
-            if not stop.is_set():
-                if sample_window[-1].sample_id - sample_window[0].sample_id != 199:
-                    raise RuntimeError("Observable sample loss in stationary bias window")
-                bias = stationary_bias(sample_window, provenance=f"stationary startup window for {target.name}")
-                bias_info = {"gyro_bias_rad_s": bias.omega_rad_s, "provenance": bias.provenance,
-                             "first_sample_id": sample_window[0].sample_id,
-                             "last_sample_id": sample_window[-1].sample_id}
+            if imu_backend == "process":
+                imu = stack.enter_context(ProcessImu(target, settings, timing))
+                bias_info = imu.bias
+            else:
+                imu = stack.enter_context(logged_imu(target, settings, timing))
+                bias_info = startup_bias(imu, stop, target.name)
         if sensors != "imu" and not stop.is_set():
             sensor_file = stack.enter_context((target / "camera.csv").open("x", newline="", encoding="utf-8"))
             camera_csv = csv.writer(sensor_file)
@@ -113,9 +113,12 @@ def run_live(
                 if stop.is_set():
                     camera.finished.set()
                 if imu:
-                    imu.drain_pending()
-                    if imu.error is not None:
-                        raise RuntimeError("Concurrent IMU capture failed") from imu.error
+                    if imu_backend == "process":
+                        imu.check()
+                    else:
+                        imu.drain_pending()
+                        if imu.error is not None:
+                            raise RuntimeError("Concurrent IMU capture failed") from imu.error
                 if overload_ms:
                     sleep(overload_ms/1000)
                 consumer.emit(frame.pixels, frame_id=frame.frame_id, sensor_ns=frame.sensor_timestamp_ns,
@@ -125,9 +128,13 @@ def run_live(
             active_start = boottime_ns()
             deadline = active_start + duration_s*1_000_000_000
             while not stop.is_set() and boottime_ns() < deadline:
-                imu.get()
+                if imu_backend == "process":
+                    imu.check()
+                    stop.wait(0.02)
+                else:
+                    imu.get()
         active_end = boottime_ns()
-        if imu and imu.error is not None:
+        if imu and imu_backend == "thread" and imu.error is not None:
             raise RuntimeError("IMU capture failed") from imu.error
     elapsed = clock.summary()
     cam_metrics = None
@@ -157,6 +164,7 @@ def run_live(
     if imu:
         imu_metrics = {
             **summarize_imu_csv(target / "imu.csv", active_start, active_end),
+            "worker": imu_backend, "detailed_timing": timing,
             "observed_queue_high_water": imu.peak, "queue_drops_total_including_warmup": imu.dropped,
             "bias_estimate": bias_info, "acquisition_clock": "CLOCK_BOOTTIME",
             "estimated_sample_event": "host observation of data-ready; physical sample time unobserved",
@@ -182,7 +190,7 @@ def run_live(
         )
         passed_imu = not imu or (
             imu_rate is not None and imu_metrics["active_queue_drops"] == 0 and imu_metrics["non_monotonic"] == 0
-            and (camera is not None or 190 <= imu_rate <= 210)
+            and imu_metrics["missing_logged_sample_ids"] == 0 and 190 <= imu_rate <= 210
         )
         passed_preview = not preview or (output["preview"]["submitted"] > 0 and not output["preview"]["failed"])
         status = "PASS" if passed_camera and passed_imu and passed_preview and thermal == "throttled=0x0" else "FAIL"
@@ -190,6 +198,7 @@ def run_live(
         "mode": "LIVE_DIAGNOSTIC_WARP" if diagnostic else "LIVE_BYPASS", "display_label": label,
         "acceptance": status, "frame_accounting_complete": accounted, "config": config,
         "metrics": elapsed, "camera": cam_metrics, "imu": imu_metrics, "output": output,
+        "imu_timing_target": None if not imu else "PASS" if imu_metrics["continuous_observation"] else "FAIL",
         "requested_duration_s": duration_s, "intentional_overload_ms": overload_ms,
         "host_observation_window_ns": [active_start, active_end],
         "motion_calibration": "BLOCKED", "preview_confirmation": "UNVERIFIED" if preview or direct_preview else "SKIPPED",

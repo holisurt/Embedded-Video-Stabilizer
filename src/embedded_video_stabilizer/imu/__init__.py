@@ -7,6 +7,8 @@ import numpy as np
 
 from embedded_video_stabilizer.sync import ClockDomain, DataStatus, integer, ordered_ns
 
+IMU_GAP_NS = 10_000_000
+
 
 @dataclass(frozen=True)
 class GyroSample:

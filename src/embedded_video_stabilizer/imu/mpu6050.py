@@ -1,11 +1,13 @@
 """MPU6050 polling acquisition with CLOCK_BOOTTIME observations."""
 
+from contextlib import ExitStack
 from dataclasses import dataclass
 from math import pi
+from os import pread
 from queue import Empty, Full, Queue
 from struct import Struct
 from threading import Event, Thread
-from time import CLOCK_BOOTTIME, clock_gettime_ns
+from time import CLOCK_BOOTTIME, clock_gettime_ns, thread_time_ns
 from typing import Callable
 
 import numpy as np
@@ -15,6 +17,10 @@ from embedded_video_stabilizer.imu import GyroBias, GyroSample, estimate_station
 REGISTERS = {0x6B: 0x01, 0x6C: 0x00, 0x19: 4, 0x1A: 3, 0x1B: 8, 0x1C: 0, 0x37: 0, 0x38: 1}
 BURST = Struct(">7h")
 GYRO_RAD_S_PER_LSB = pi / (180 * 65.5)
+POLL_WAIT_NS = 500_000
+TIMING_FIELDS = ("poll_count", "poll_wall_ns", "max_poll_wall_ns", "wake_excess_ns",
+                 "previous_csv_wall_ns", "thread_cpu_ns", "scheduler_wait_ns", "publication_ns",
+                 "publish_complete_ns")
 
 
 def _now_ns() -> int:
@@ -51,6 +57,7 @@ class Mpu6050Source:
     def __init__(
         self, *, bus: int = 1, address: int = 0x68, capacity: int = 1024,
         observe: Callable[[ImuObservation, str], None],
+        timing: Callable[[ImuObservation, str, tuple], None] | None = None,
     ) -> None:
         if capacity < 1:
             raise ValueError("IMU queue capacity must be positive")
@@ -58,6 +65,7 @@ class Mpu6050Source:
         self.address = address
         self.pending: Queue[ImuObservation] = Queue(maxsize=capacity)
         self.observe = observe
+        self.timing = timing
         self.stop = Event()
         self.captured = 0
         self.dropped = 0
@@ -73,7 +81,8 @@ class Mpu6050Source:
 
         def collect() -> None:
             try:
-                with SMBus(self.bus_number) as bus:
+                with ExitStack() as stack:
+                    bus = stack.enter_context(SMBus(self.bus_number))
                     device = self.address
                     if bus.read_byte_data(device, 0x75) != 0x68:
                         raise RuntimeError("MPU6050 WHO_AM_I differs from 0x68")
@@ -84,13 +93,37 @@ class Mpu6050Source:
                     bus.read_byte_data(device, 0x3A)
                     started.set()
                     last_ready = _now_ns()
+                    timing = self.timing
+                    sched = None
+                    if timing:
+                        try:
+                            sched = stack.enter_context(open("/proc/thread-self/schedstat", "rb"))
+                        except OSError:
+                            pass
+                    def sched_wait():
+                        return int(pread(sched.fileno(), 256, 0).split()[1]) if sched else None
+
+                    counts = poll_total = poll_peak = wake_peak = csv_ns = 0
+                    last_cpu = thread_time_ns() if timing else 0
+                    last_sched = sched_wait() if timing else None
                     while not self.stop.is_set():
-                        if not bus.read_byte_data(device, 0x3A) & 1:
-                            if _now_ns() - last_ready > 500_000_000:
+                        poll_start = _now_ns() if timing else 0
+                        data_ready = bus.read_byte_data(device, 0x3A) & 1
+                        observed = _now_ns()
+                        if timing:
+                            elapsed = observed - poll_start
+                            counts += 1
+                            poll_total += elapsed
+                            poll_peak = max(poll_peak, elapsed)
+                        if not data_ready:
+                            if observed - last_ready > 500_000_000:
                                 raise TimeoutError("MPU6050 data-ready timed out")
-                            self.stop.wait(0.0005)
+                            sleep_start = _now_ns() if timing else 0
+                            self.stop.wait(POLL_WAIT_NS / 1e9)
+                            if timing:
+                                wake_peak = max(wake_peak, _now_ns() - sleep_start - POLL_WAIT_NS)
                             continue
-                        ready = _now_ns()
+                        ready = observed
                         last_ready = ready
                         read_start = _now_ns()
                         raw = bus.read_i2c_block_data(device, 0x3B, BURST.size)
@@ -99,13 +132,25 @@ class Mpu6050Source:
                                                 BURST.unpack(bytes(raw)))
                         self.captured += 1
                         status = "queued"
+                        publish_start = _now_ns() if timing else 0
                         try:
                             self.pending.put_nowait(sample)
                             self.peak = max(self.peak, self.pending.qsize())
                         except Full:
                             self.dropped += 1
                             status = "drop_newest"
-                        self.observe(sample, status)
+                        if timing:
+                            published = _now_ns()
+                            cpu, wait = thread_time_ns(), sched_wait()
+                            sched_delta = wait - last_sched if wait is not None and last_sched is not None else None
+                            start_log = _now_ns()
+                            timing(sample, status, (counts, poll_total, poll_peak, wake_peak, csv_ns,
+                                                   cpu-last_cpu, sched_delta, published-publish_start, published))
+                            csv_ns = _now_ns() - start_log
+                            counts = poll_total = poll_peak = wake_peak = 0
+                            last_cpu, last_sched = cpu, wait
+                        else:
+                            self.observe(sample, status)
             except Exception as error:
                 self.error = error
             finally:
