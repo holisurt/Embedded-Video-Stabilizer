@@ -50,3 +50,12 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - D2-PIPE-001 PASS for headless operation. The optimized 720p replay passed 30.08 FPS steady, 150/150 strict decode and all synthetic quality gates. The overload run fully accounted for 76 dropped and 74 emitted frames. [Handoff](reports/handoff/D2-PIPE-001.md)
 - D2-PERF-001 PASS. Six headless workloads per profile and a successful 720p30 120-second diagnostic with 3600/3600 decoded frames. The single independent startup bias rejection passed targeted retest with unchanged gates. [Benchmark handoff](reports/handoff/D2-PERF-001.md)
 - D2-CLOSE-001 PASS for headless pre-rig scope. The HDMI work is SKIPPED as directed. Rigid calibration and physical quality remain blocked. [Final report](reports/handoff/D2-CLOSE-001.md)
+
+## Day 2+ pre-rig hardening
+
+- D2X-AUDIT-001 PASS. The measured-to-handoff source delta was documentation only. The initial evidence bundle is Git-ignored with an itemized manifest. [Audit findings](reports/handoff/D2X-AUDIT-001.md)
+- D2X-ALG-001 PASS. Expanded analytic replay, same-crop tests and the three candidate settings passed on host and actual Pi V3D. Balanced settings remain unchanged. [Algorithm results](reports/handoff/D2X-ALG-001.md)
+- D2X-NATIVE-001 PASS for validated contracts. Independent Python/C++ fault injection checked initialization, backpressure, lineage, storage and cleanup, with full host sanitizer runs outside ptrace. [Native verification](reports/handoff/D2X-NATIVE-001.md)
+- D2X-IMU-001 PASS. Ten windows and 600 seconds of stationary observations passed with unchanged bias gates. [IMU evidence](reports/handoff/D2X-IMU-001.md)
+- D2X-PROF-001 and D2X-OPT-001 PASS for controlled measurements. Direct readback remains the release path. Explicit libyuv I420 conversion reduced measured conversion time and passed H.264 marker and replay checks. [Profiling](reports/handoff/D2X-PROF-001.md) · [Optimization](reports/handoff/D2X-OPT-001.md)
+- D2X-STRESS-001 first 900-second attempt FAIL at the reporting stage. Acquisition stayed within the power and temperature gates. At second 912, conversion of IMU CSV rows to a list and downstream verification raised combined RSS to 593068 KiB, above the watchdog's growth ceiling. The process group was stopped. Streaming numeric columns replaces full row retention, with a bounded-memory regression. The identical-profile repeat keeps the original watchdog limits.

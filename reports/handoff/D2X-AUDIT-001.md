@@ -16,3 +16,7 @@
 Renderer selection is V3D-gated on Pi. FFmpeg requests `h264_v4l2m2m` and confirms device/driver. Labels, hardware frame conversion, consumed frame IDs, strict decode and pose evaluations were checked against the reference pathway. The calibrated live-mode guard remains in force. Native getters and teardown require a valid context and caller-owned plane memory; a C ABI caller must honor pointer validity and thread ownership. Hardware polling timestamps represent data-ready observation, not the physical sensor sampling instant.
 
 The audit bundle is `outputs/day2x/day2_audit_bundle.tar.gz`. It includes a manifest with SHA-256 checksums, sanitized copies of original timing files, explicit acquisition provenance and a labeled synthetic clip pair. The faults were reproduced on the untouched runtime before correction in `outputs/day2x/host-audit-red.log`.
+
+### Long-run finding
+
+High severity for sustained reporting. `live.run_live` previously materialized all IMU CSV rows and kept them alive through output verification. The initial 900-second trial showed roughly 243436 KiB Python RSS during capture and reached 510732 KiB Python RSS at second 912 while a child consumed another 82336 KiB. The watchdog correctly stopped on the growth limit; power and thermal flags remained clear. `summarize_imu_csv` now streams rows and keeps only the timing columns and drop count until it computes statistics. It has a peak-memory regression using amplified unused fields. The original failed trial's watchdog and console are preserved.

@@ -39,6 +39,10 @@ The hybrid implementation retains Python for timing, orientation and orchestrati
 
 The Pi passed the three 30-second headless profiles and a 120-second 720p30 diagnostic with all 3600 frames decoded. Use 720p30 for the validated headless demo. [Day 2 runtime](docs/DAY2_RUNTIME.md) · [Pre-rig handoff](reports/handoff/D2-CLOSE-001.md)
 
+## Day 2+ reliability
+
+[Day 2+ commands](docs/DAY2X.md) reproduce the source audit, analytic replay suite, optional libyuv conversion and supervised Pi tests. The Balanced motion settings and the pre-rig calibration guard are preserved.
+
 ## Repository guide
 
 | Path | Contents |
