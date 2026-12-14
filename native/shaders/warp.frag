@@ -19,6 +19,11 @@ void main() {
         vec2 tc = (source + vec2(0.5)) / image_size;
         // Bytes remain B,G,R in memory across upload, sampling and readback.
         // Alpha carries validity independently of the input padding byte.
-        pixel = vec4(texture(frame_texture, tc).rgb, 1.0);
+        // Exact centers need no filtering. Address them by integer texel
+        // index to avoid normalized-coordinate quantization on V3D.
+        vec3 color = all(equal(source, floor(source)))
+            ? texelFetch(frame_texture, ivec2(source), 0).rgb
+            : texture(frame_texture, tc).rgb;
+        pixel = vec4(color, 1.0);
     }
 }

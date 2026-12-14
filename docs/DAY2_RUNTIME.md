@@ -10,7 +10,7 @@ Use the confirmed SSH account and host key. Check the local Git status, then dep
 ./scripts/deploy_pi_day2.sh pi@raspberrypi.local
 ```
 
-The deploy command requires non-interactive key authentication. Use the operator-confirmed hostname or IP with its verified host key. If the Pi lacks EGL development packages, collect exact missing `pkg-config`/header evidence before requesting any package installation. The script leaves packages, SSH policy and boot configuration under operator control.
+The deploy command requires non-interactive key authentication. Use the operator-confirmed hostname or IP with its verified host key. If the Pi lacks EGL development packages, collect exact missing `pkg-config`/header evidence before requesting any package installation. The script leaves system packages, SSH policy and boot configuration under operator control. With approval for the package downloads, add `--local-sdk` to deployment or run `./scripts/build_pi_day2.sh --local-sdk` inside the deployment. This extracts `libegl-dev`, `libgles-dev` and the `libgl-dev` header dependency into `outputs/sdk-download` and links against the Pi's existing EGL/GLES runtime libraries. It requires no sudo, and was used for the Day 2 Pi build.
 
 The manual native build works on either architecture with C++17, CMake and EGL/GLES development files:
 

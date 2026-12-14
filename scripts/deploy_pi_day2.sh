@@ -4,6 +4,11 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 endpoint=${1:-pi@raspberrypi.local}
+build_flag=${2:-}
+if [[ -n "$build_flag" && "$build_flag" != "--local-sdk" ]]; then
+    printf 'Usage: %s [user@host] [--local-sdk]\n' "$0" >&2
+    exit 2
+fi
 if [[ ! "$endpoint" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ ]]; then
     printf 'Pass a confirmed SSH endpoint in user@hostname or user@IPv4 form.\n' >&2
     exit 2
@@ -25,7 +30,7 @@ if [[ ! "$remote" =~ ^/[a-zA-Z0-9_./-]+/project16-day2/run\.[a-zA-Z0-9]+$ ]]; th
     exit 2
 fi
 printf 'Deploy %s to %s:%s\n' "$revision" "$endpoint" "$remote"
-git archive --format=tar "$revision" scripts configs src tests native outputs/.gitkeep data/.gitkeep pyproject.toml | "${connector[@]}" "
+git archive --format=tar "$revision" scripts configs src tests native model/systemc outputs/.gitkeep data/.gitkeep pyproject.toml | "${connector[@]}" "
     set -e
     cd '$remote'
     tar -xf -
@@ -35,13 +40,6 @@ git archive --format=tar "$revision" scripts configs src tests native outputs/.g
     python3 -c 'import numpy, cv2, picamera2, libcamera, smbus2'
     PYTHONPATH=src python3 -m unittest discover -v -s tests/unit
     PYTHONPATH=src python3 -m unittest discover -v -s tests/integration
-    if ! pkg-config --modversion egl glesv2; then
-        printf 'BLOCKED: EGL/GLES development files required for native build. Source and Python tests deployed.\n'
-        exit 2
-    fi
-    cmake -S native -B build/day2 -DCMAKE_BUILD_TYPE=Release
-    cmake --build build/day2 -j2
-    ctest --test-dir build/day2 --output-on-failure
-    PYTHONPATH=src EVS_NATIVE_LIBRARY=build/day2/libevs_gpu.so EVS_REQUIRE_V3D=1 python3 -m unittest discover -v -s tests/integration
+    ./scripts/build_pi_day2.sh '$build_flag'
 "
 printf 'Deployment directory: %s\n' "$remote"

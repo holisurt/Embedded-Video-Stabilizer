@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <vector>
 
 namespace {
 void require(bool condition, const char *message) {
@@ -56,4 +57,23 @@ int main() {
         }
         require(evs_destroy(ctx) == EVS_OK, "Cleanup failed");
     }
+
+    // A realistic, non-power-of-two texture exercises driver sampler precision.
+    constexpr int width = 640, height = 360, stride = width*4;
+    const int status = evs_create(width, height, 0, &ctx, error, sizeof(error));
+    require(status == EVS_OK, error);
+    std::vector<uint8_t> input(stride*height), output(input.size());
+    for (size_t i = 0; i < input.size(); i += 4) {
+        input[i] = static_cast<uint8_t>(i % 251);
+        input[i+1] = static_cast<uint8_t>((i/29) % 256);
+        input[i+2] = static_cast<uint8_t>((i/41) % 256);
+        input[i+3] = 255;
+    }
+    const double identity[] = {1,0,0, 0,1,0, 0,0,1};
+    evs_timing timing{};
+    require(evs_process(ctx, 1, EVS_BGRX8888, input.data(), input.size(), stride, EVS_BGRA8888,
+                        output.data(), output.size(), stride, identity, &timing, error, sizeof(error))
+            == EVS_OK, error);
+    require(input == output, "Non-power-of-two identity must preserve the complete frame");
+    require(evs_destroy(ctx) == EVS_OK, "Cleanup failed");
 }
