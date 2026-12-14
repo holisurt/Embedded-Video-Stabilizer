@@ -33,7 +33,7 @@ def number(row, field):
     return int(row.get(field) or 0)
 
 
-def audit(live, imu, out, watchdog=None):
+def audit(live, imu, out, watchdog=None, host_counters=None):
     report = json.loads((live / "report.json").read_text())
     start, end = report["host_observation_window_ns"]
     samples = [r for r in rows(imu) if start <= number(r, "ready_ns") <= end]
@@ -49,10 +49,12 @@ def audit(live, imu, out, watchdog=None):
     encoder_times = [number(r, "observed_boottime_ns") for r in encoder]
     host_rows = [row for row in rows(watchdog) if row.get("boottime_ns")] if watchdog else []
     host_times = [number(row, "boottime_ns") for row in host_rows]
+    counter_rows = rows(host_counters) if host_counters else []
+    counter_times = [number(row, "boottime_ns") for row in counter_rows]
 
     out.mkdir(parents=True, exist_ok=False)
-    events, raw_windows, camera_windows, pipe_windows, progress_windows, gc_windows, host_windows = (
-        [], [], [], [], [], [], [],
+    events, raw_windows, camera_windows, pipe_windows, progress_windows, gc_windows, host_windows, counter_windows = (
+        [], [], [], [], [], [], [], [],
     )
     for i, (prev, current) in enumerate(pairwise(samples)):
         left, right = number(prev, "ready_ns"), number(current, "ready_ns")
@@ -65,7 +67,11 @@ def audit(live, imu, out, watchdog=None):
         overlaps = [g for g in gc if number(g, "start_ns") <= right and number(g, "end_ns") >= left]
         prior = bisect_right(host_times, left)-1
         subsequent = bisect_left(host_times, right)
-        host_range = host_rows[max(0, prior):subsequent+1]
+        host_range = host_rows[prior:subsequent+1] if prior >= 0 and subsequent < len(host_rows) else []
+        counter_prior = bisect_right(counter_times, left)-1
+        counter_after = bisect_left(counter_times, right)
+        counter_range = (counter_rows[counter_prior:counter_after+1]
+                         if counter_prior >= 0 and counter_after < len(counter_rows) else [])
         camera_in = nearby(camera_times, cam, left, right)
         done_in = nearby(done_times, pipe, left, right)
         peak_ns = lambda field: max((number(r, field) for r in pipe_range), default=0) or ""
@@ -89,6 +95,7 @@ def audit(live, imu, out, watchdog=None):
             "encoder_progress_around_gap": len(progress),
             "gc_events_overlapping_gap": len(overlaps) if gc_paths else "",
             "watchdog_samples_bracketing_gap": len(host_range) if host_times else "",
+            "host_counter_samples_bracketing_gap": len(counter_range) if counter_times else "",
             **{field: current.get(field, "") for field in (
                 "poll_count", "poll_wall_ns", "max_poll_wall_ns", "wake_excess_ns",
                 "previous_csv_wall_ns", "thread_cpu_ns", "scheduler_wait_ns", "publication_ns")},
@@ -96,12 +103,13 @@ def audit(live, imu, out, watchdog=None):
         for dest, subset in (
             (raw_windows, samples[max(0, i-3):i+5]), (camera_windows, camera_range),
             (pipe_windows, pipe_range), (progress_windows, progress), (gc_windows, overlaps), (host_windows, host_range),
+            (counter_windows, counter_range),
         ):
             dest.extend({"event_id": event, **item} for item in subset)
     for name, entries in (
         ("gap-events", events), ("imu-windows", raw_windows), ("camera-windows", camera_windows),
         ("pipeline-windows", pipe_windows), ("encoder-progress-windows", progress_windows), ("gc-windows", gc_windows),
-        ("watchdog-windows", host_windows),
+        ("watchdog-windows", host_windows), ("host-counter-windows", counter_windows),
     ):
         write(out / f"{name}.csv", entries)
     expected = report["imu"].get("gaps_over_limit", 0)
@@ -122,5 +130,6 @@ if __name__ == "__main__":
     command.add_argument("output", type=Path)
     command.add_argument("--imu", type=Path)
     command.add_argument("--watchdog", type=Path)
+    command.add_argument("--host-counters", type=Path)
     args = command.parse_args()
-    audit(args.live, args.imu or args.live / "imu.csv", args.output, args.watchdog)
+    audit(args.live, args.imu or args.live / "imu.csv", args.output, args.watchdog, args.host_counters)

@@ -140,13 +140,21 @@ def host_activity() -> tuple:
     try:
         with Path("/proc/stat").open() as stream:
             cpu = [int(value) for value in stream.readline().split()[1:9]]
+        cpu_values = (sum(cpu), cpu[3], cpu[4])
+    except (OSError, ValueError, IndexError):
+        cpu_values = (None,) * 3
+    try:
         pressures = Path("/proc/pressure/io").read_text().splitlines()
-        io_stall_us = next(line.rsplit("total=", 1)[1] for line in pressures if line.startswith("some "))
+        io_stall_us = int(next(line.rsplit("total=", 1)[1] for line in pressures if line.startswith("some ")))
+    except (OSError, ValueError, IndexError, StopIteration):
+        io_stall_us = None
+    try:
         wanted = ("nr_dirty", "nr_writeback", "pgmajfault")
         vm = dict(line.split() for line in Path("/proc/vmstat").read_text().splitlines())
-        return sum(cpu), cpu[3], cpu[4], int(io_stall_us), *(int(vm[key]) for key in wanted)
-    except (OSError, ValueError, IndexError, KeyError, StopIteration):
-        return (None,) * 7
+        vm_values = tuple(int(vm[key]) for key in wanted)
+    except (OSError, ValueError, KeyError):
+        vm_values = (None,) * 3
+    return cpu_values + (io_stall_us,) + vm_values
 
 
 def soak(root: Path, duration_s: int) -> dict:
@@ -207,7 +215,8 @@ def soak(root: Path, duration_s: int) -> dict:
     )
     return {"acceptance": "PASS" if passed else "FAIL", "stop_reason": reason, "exit": status,
             "expected_frames": expected, "initial_flags": hex(initial_flags), "duration_s": duration_s,
-            "camera": cam, "imu": report.get("imu"), "output": output, "metrics": report.get("metrics")}
+            "camera": cam, "imu": report.get("imu"), "imu_timing_target": report.get("imu_timing_target"),
+            "output": output, "metrics": report.get("metrics")}
 
 
 def main() -> None:
