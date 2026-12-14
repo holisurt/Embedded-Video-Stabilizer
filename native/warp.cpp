@@ -240,7 +240,9 @@ extern "C" int evs_create(int width, int height, int require_v3d, evs_warp **out
         init_texture(ctx->target, width, height);
         glGenFramebuffers(1, &ctx->framebuffer);
         glBindFramebuffer(GL_FRAMEBUFFER, ctx->framebuffer);
+#ifndef EVS_TEST_MISSING_ATTACHMENT
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, ctx->target, 0);
+#endif
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE || glGetError()) {
             return fail(EVS_GL, error, size, "Failed to allocate GLES textures or complete framebuffer");
         }
