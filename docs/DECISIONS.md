@@ -16,3 +16,4 @@ Accepted describes a baseline engineering decision. Proposed decisions await mea
 | ADR-10 Independent demo network | Proposed | Integrated Wi-Fi advertises AP mode, and external Wi-Fi is the proposed upstream. Test Pi connectivity without upstream and retain Ethernet as a fallback. |
 | ADR-11 Prior DietPi image | Superseded | Raspberry Pi OS Lite ARM64 boot and access verified by operator. |
 | ADR-12 Day 1 timestamp handling | Accepted | Require comparable clock scale and epoch, explicit event and quality, constant signed offset and strict ordered coverage. Integrate endpoint mean body rates natively before frame-time SLERP. Preserve references for later drift investigation. |
+| ADR-13 Day 1 CPU geometry | Accepted | Hemisphere-aligned quaternion component mean in a clipped symmetric frame window, blended by SLERP. Use explicitly rectified pinhole input, a forward request with centered zoom and inverse CPU sampling with an exposed valid mask. |

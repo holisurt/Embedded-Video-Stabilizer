@@ -24,3 +24,7 @@ BLOCKED — rigid extrinsics, motion-based temporal calibration and real stabili
 ## D1-CORE-001
 
 PASS — native-rate world-to-camera gyro integration and explicit signed timing. Host smoke exit 0 with 16 unit and 2 integration tests plus SystemC. Recovered −35 ns and +25 ns on the scaled deterministic timing fixture. See [handoff](reports/handoff/D1-CORE-001.md).
+
+## D1-CORE-002
+
+PASS — validated typed calibration, bounded smoothing with exact tail drain, and reusable geometric warp request with OpenCV inverse sampling. Host smoke exit 0 with 24 unit and 2 integration tests plus SystemC. Alternating shake retained about 48.39% of the original interior amplitude with the slow test slope preserved. See [handoff](reports/handoff/D1-CORE-002.md).
