@@ -10,7 +10,7 @@ import shutil
 import signal
 import subprocess
 import sys
-from time import monotonic, sleep, time_ns
+from time import CLOCK_BOOTTIME, clock_gettime_ns, monotonic, sleep, time_ns
 
 from embedded_video_stabilizer.telemetry import pi_health
 
@@ -135,6 +135,20 @@ def safety_reason(temp: float, flags: int, initial_flags: int, disk_free: int,
     return None
 
 
+def host_activity() -> tuple:
+    """Read low-rate system counters without changing the safety decision."""
+    try:
+        with Path("/proc/stat").open() as stream:
+            cpu = [int(value) for value in stream.readline().split()[1:9]]
+        pressures = Path("/proc/pressure/io").read_text().splitlines()
+        io_stall_us = next(line.rsplit("total=", 1)[1] for line in pressures if line.startswith("some "))
+        wanted = ("nr_dirty", "nr_writeback", "pgmajfault")
+        vm = dict(line.split() for line in Path("/proc/vmstat").read_text().splitlines())
+        return sum(cpu), cpu[3], cpu[4], int(io_stall_us), *(int(vm[key]) for key in wanted)
+    except (OSError, ValueError, IndexError, KeyError, StopIteration):
+        return (None,) * 7
+
+
 def soak(root: Path, duration_s: int) -> dict:
     free = shutil.disk_usage(root).free
     # Allow double the requested 4 Mbps, sensor/stage metadata, and a 1 GiB reserve.
@@ -151,7 +165,9 @@ def soak(root: Path, duration_s: int) -> dict:
         root / "console.log"
     ).open("x", encoding="utf-8") as log:
         writer = csv.writer(samples)
-        writer.writerow(("unix_ns", "elapsed_s", "temperature_c", "flags", "free_bytes", "python_rss_kib", "children_rss_kib"))
+        writer.writerow(("unix_ns", "elapsed_s", "temperature_c", "flags", "free_bytes", "python_rss_kib",
+                         "children_rss_kib", "boottime_ns", "cpu_total_ticks", "cpu_idle_ticks", "cpu_iowait_ticks",
+                         "io_stall_us", "dirty_pages", "writeback_pages", "major_faults"))
         child = subprocess.Popen(command("720p", "LIVE_DIAGNOSTIC_WARP", target, duration_s),
                                  stdout=log, stderr=log, start_new_session=True)
         started = monotonic()
@@ -161,7 +177,8 @@ def soak(root: Path, duration_s: int) -> dict:
                 own, dependents = process_rss(child.pid)
                 temp, flags = read_health()
                 free = shutil.disk_usage(root).free
-                writer.writerow((time_ns(), elapsed, temp, hex(flags), free, own, dependents))
+                writer.writerow((time_ns(), elapsed, temp, hex(flags), free, own, dependents,
+                                 clock_gettime_ns(CLOCK_BOOTTIME), *host_activity()))
                 samples.flush()
                 if elapsed > 60 and warm_rss is None:
                     warm_rss = own+dependents

@@ -185,3 +185,32 @@ class RuntimeHardeningTest(TestCase):
         self.assertEqual(summary["fps_or_hz"], 200)
         self.assertEqual(summary["read_time"]["median_ms"], 2)
         self.assertLess(peak, 5*1024*1024)
+
+    def test_imu_reports_discontinuous_ids_and_exact_gap_separately(self):
+        from embedded_video_stabilizer.live import summarize_imu_csv
+
+        def observation(sample_id, ready_ns, status="queued"):
+            return {"sample_id": str(sample_id), "ready_ns": str(ready_ns), "read_start_ns": str(ready_ns),
+                    "read_complete_ns": str(ready_ns+1_000_000), "status": status}
+
+        rows = [observation(100, 5_000_000), observation(102, 15_000_000),
+                observation(103, 20_000_000, "drop_newest")]
+        with patch("embedded_video_stabilizer.live.rows", return_value=rows):
+            info = summarize_imu_csv(Path("unused.csv"), 0, 30_000_000)
+        self.assertEqual(info["intervals_at_or_over_10ms"], 1)
+        self.assertEqual(info["gaps_over_limit"], 0)
+        self.assertEqual(info["active_queue_drops"], 1)
+        self.assertEqual(info["missing_logged_sample_ids"], 1)
+        self.assertFalse(info["continuous_observation"])
+
+    def test_isolated_imu_reports_startup_error_and_closes_child(self):
+        from embedded_video_stabilizer.imu.live_capture import ProcessImu
+
+        with TemporaryDirectory() as temporary:
+            recorder = ProcessImu(Path(temporary), {"driver": "fixture-invalid"}, timing=False)
+            with self.assertRaisesRegex(RuntimeError, "requires the selected MPU6050"):
+                with recorder:
+                    self.fail("invalid hardware configuration started the recorder")
+            self.assertTrue(recorder.channel.closed)
+            with self.assertRaisesRegex(ValueError, "closed"):
+                recorder.child.is_alive()

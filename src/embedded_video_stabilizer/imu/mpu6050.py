@@ -20,7 +20,7 @@ GYRO_RAD_S_PER_LSB = pi / (180 * 65.5)
 POLL_WAIT_NS = 500_000
 TIMING_FIELDS = ("poll_count", "poll_wall_ns", "max_poll_wall_ns", "wake_excess_ns",
                  "previous_csv_wall_ns", "thread_cpu_ns", "scheduler_wait_ns", "publication_ns",
-                 "publish_complete_ns")
+                 "publish_complete_ns", "first_poll_start_ns")
 
 
 def _now_ns() -> int:
@@ -103,7 +103,7 @@ class Mpu6050Source:
                     def sched_wait():
                         return int(pread(sched.fileno(), 256, 0).split()[1]) if sched else None
 
-                    counts = poll_total = poll_peak = wake_peak = csv_ns = 0
+                    counts = poll_total = poll_peak = wake_peak = csv_ns = first_poll = 0
                     last_cpu = thread_time_ns() if timing else 0
                     last_sched = sched_wait() if timing else None
                     while not self.stop.is_set():
@@ -111,6 +111,8 @@ class Mpu6050Source:
                         data_ready = bus.read_byte_data(device, 0x3A) & 1
                         observed = _now_ns()
                         if timing:
+                            if not counts:
+                                first_poll = poll_start
                             elapsed = observed - poll_start
                             counts += 1
                             poll_total += elapsed
@@ -145,7 +147,8 @@ class Mpu6050Source:
                             sched_delta = wait - last_sched if wait is not None and last_sched is not None else None
                             start_log = _now_ns()
                             timing(sample, status, (counts, poll_total, poll_peak, wake_peak, csv_ns,
-                                                   cpu-last_cpu, sched_delta, published-publish_start, published))
+                                                   cpu-last_cpu, sched_delta, published-publish_start, published,
+                                                   first_poll))
                             csv_ns = _now_ns() - start_log
                             counts = poll_total = poll_peak = wake_peak = 0
                             last_cpu, last_sched = cpu, wait
