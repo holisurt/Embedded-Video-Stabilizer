@@ -348,8 +348,68 @@ extern "C" int evs_process(evs_warp *ctx, uint64_t id, int input_format, const u
 }
 
 #ifdef EVS_PBO_EXPERIMENT
+#include <GLES2/gl2ext.h>
 #include <array>
 #include <vector>
+
+/* Diagnostic elapsed query around one draw. Client readback is deliberately
+ * outside the query and only used as a completion boundary. */
+extern "C" int evs_timer_probe(evs_warp *ctx, int count, uint64_t *samples) {
+    if (!ctx || ctx->owner != std::this_thread::get_id() || !samples || count <= 0 || count > 1000) {
+        return EVS_INVALID;
+    }
+    const auto begin = reinterpret_cast<PFNGLBEGINQUERYEXTPROC>(eglGetProcAddress("glBeginQueryEXT"));
+    const auto end = reinterpret_cast<PFNGLENDQUERYEXTPROC>(eglGetProcAddress("glEndQueryEXT"));
+    const auto available = reinterpret_cast<PFNGLGETQUERYOBJECTUIVEXTPROC>(
+        eglGetProcAddress("glGetQueryObjectuivEXT"));
+    const auto measure = reinterpret_cast<PFNGLGETQUERYOBJECTUI64VEXTPROC>(
+        eglGetProcAddress("glGetQueryObjectui64vEXT"));
+    if (!begin || !end || !available || !measure
+        || ctx->graphics_info.find("disjoint timer query exposed") == std::string::npos) {
+        return EVS_GL;
+    }
+    struct Query {
+        GLuint id = 0;
+        GLuint restore;
+        ~Query() {
+            glDeleteQueries(1, &id);
+            glBindBuffer(GL_PIXEL_PACK_BUFFER, restore);
+        }
+    } query{0, ctx->pixel_pack};
+    try {
+        std::vector<uint8_t> pixels(static_cast<size_t>(ctx->width)*static_cast<size_t>(ctx->height)*4, 93);
+        glGenQueries(1, &query.id);
+        glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        glPixelStorei(GL_PACK_ROW_LENGTH, 0);
+        const GLfloat id[] = {1,0,0, 0,1,0, 0,0,1};
+        glUniformMatrix3fv(ctx->transform, 1, GL_FALSE, id);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, ctx->width, ctx->height,
+                        GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        for (int i = 0; i < count; ++i) {
+            GLint disjoint = 0;
+            glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+            begin(GL_TIME_ELAPSED_EXT, query.id);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            end(GL_TIME_ELAPSED_EXT);
+            glReadPixels(0, 0, ctx->width, ctx->height, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+            GLuint ready = 0;
+            available(query.id, GL_QUERY_RESULT_AVAILABLE_EXT, &ready);
+            glGetIntegerv(GL_GPU_DISJOINT_EXT, &disjoint);
+            GLuint64 duration = 0;
+            if (ready && !disjoint) {
+                measure(query.id, GL_QUERY_RESULT_EXT, &duration);
+            }
+            samples[i] = duration;
+            if (pixels[0] != 93 || pixels[3] != 255 || glGetError() != GL_NO_ERROR) {
+                return EVS_GL;
+            }
+        }
+        return EVS_OK;
+    } catch (const std::exception &) {
+        return EVS_GL;
+    }
+}
 
 /* Development probe only. A bounded ring is evaluated outside the live
  * pipeline so its extra buffering cannot change live latency or ownership. */
