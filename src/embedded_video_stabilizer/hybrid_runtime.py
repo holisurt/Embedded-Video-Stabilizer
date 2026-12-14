@@ -138,6 +138,7 @@ class FrameConsumer:
                 "device": "/dev/video11", "driver": "bcm2835-codec", "input": "I420 tightly packed",
                 "submitted_frames": self.encoder.submitted, "decoded_frames": self.processed,
                 "drain_ns": self.encoder.drain_ns, "verified_stream": info,
+                "completion_observations": self.encoder.completion_summary(),
                 "frames_per_processing_plus_drain_s": (
                     self.processed/total_from_first_frame_s if total_from_first_frame_s else None
                 ),

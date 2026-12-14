@@ -43,7 +43,8 @@ def main() -> None:
                 "acceptance": status, "capture_fps": camera.get("fps_or_hz"),
                 "steady_processed_fps": (output.get("steady_completion_intervals") or {}).get("fps_or_hz"),
                 "gpu_renderer": output.get("renderer") or report.get("renderer"),
-                "encoded_frames": encoded.get("decoded_frames"), "encode_frames_per_s": encoded.get("frames_per_processing_plus_drain_s"),
+                "encoded_frames": encoded.get("decoded_frames"), "encode_frames_per_s": ((encoded.get("completion_observations") or {}).get("steady_encoded_fps_estimate")
+                                      or encoded.get("frames_per_processing_plus_drain_s")),
                 "imu_hz": imu.get("fps_or_hz"), "camera_queue_drops": camera.get("queue_drops"),
                 "wall_s": runtime.get("wall_s"), "peak_python_rss_kib": runtime.get("peak_python_rss_kib"),
                 "target_bps": report.get("config", {}).get("encode", {}).get("bitrate_bps"),

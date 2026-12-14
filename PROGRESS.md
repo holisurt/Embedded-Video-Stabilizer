@@ -36,3 +36,11 @@ PASS — deterministic stationary, shake and deliberate 720p30 scenarios, offlin
 ## D1-CLOSE-001
 
 PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six strict decode checks, exact frame lineage and artifact review. Day 2 component integration can start. Rigid rig calibration and real evaluation remain BLOCKED. See [closure and Day 2 checklist](reports/handoff/D1-CLOSE-001.md).
+
+## Day 2 pre-rig integration
+
+- D2-ENV-001 PASS. Strict SSH, scoped archive deployment and Pi Python 3.13 tests. The native build uses operator-approved EGL/GLES package contents in a local SDK. [Handoff](reports/handoff/D2-ENV-001.md)
+- D2-ACQ-001 PASS. Independent 360p, 540p and 720p camera capture at about 30.0059 FPS and zero sequence gaps. [Handoff](reports/handoff/D2-ACQ-001.md)
+- D2-ACQ-002 PASS. Independent MPU6050 capture at 200.03 Hz with startup bias and timing evidence. [Handoff](reports/handoff/D2-ACQ-002.md)
+- D2-SYNC-001 PASS for 360p bypass with 150 frames and 994 IMU observations. Physical clock fitting stays blocked. [Handoff](reports/handoff/D2-SYNC-001.md)
+- D2-NATIVE-001 PASS. C++17 V3D warp built and exercised from Python on the Pi. [Handoff](reports/handoff/D2-NATIVE-001.md)

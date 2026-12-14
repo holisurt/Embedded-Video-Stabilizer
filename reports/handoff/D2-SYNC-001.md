@@ -1,0 +1,5 @@
+# D2-SYNC-001 — Concurrent pre-rig acquisition
+
+**PASS for initial 360p bypass.** `hybrid --profile 360p run LIVE_BYPASS outputs/concurrent-360p --without-encoder --seconds 5` exited 0. The same observation window has 150 camera frames at 30.00588 FPS and 994 IMU observations at 200.00112 Hz. Camera interval std is 0.00147 ms, IMU interval std is 0.35572 ms and burst read P95 is 2.53092 ms. Neither stream showed queue loss. The IMU observed queue high-water was 83 including startup; camera P95 observation delay was 34.112 ms, and process peak RSS was 157572 KiB. Sanitized JSON is in `outputs/day2/pi-short/outputs/concurrent-360p/report.json`.
+
+The documented camera timestamps and both host observation paths use CLOCK_BOOTTIME. The observed camera timestamp-to-host delay indicates distinct measurement events on this clock. The IMU sample time precedes or differs from polling observation by an unmeasured amount. Real motion clock fitting remains blocked. The mapping convention in the replay is `t_camera = t_imu + imu_to_camera_offset_ns`.

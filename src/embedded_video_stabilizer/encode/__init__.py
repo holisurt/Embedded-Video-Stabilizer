@@ -1,12 +1,14 @@
 """Persistent V4L2 M2M hardware H.264 encoder with bounded pipe backpressure."""
 
 from contextlib import suppress
+import csv
 import json
 import os
 from pathlib import Path
 from selectors import DefaultSelector, EVENT_WRITE
 import subprocess
-from time import monotonic, perf_counter_ns
+from threading import Thread
+from time import CLOCK_BOOTTIME, clock_gettime_ns, monotonic, perf_counter_ns
 
 import cv2
 import numpy as np
@@ -19,6 +21,10 @@ class HardwareEncoder:
             raise ValueError("H.264 I420 requires positive even dimensions, FPS and bitrate")
         self.target, self.size, self.fps, self.bitrate = target, size, fps, bitrate
         self.log = target.with_suffix(".ffmpeg.log")
+        self.progress = target.with_suffix(".encoder-progress.csv")
+        self.first_submit_boottime_ns: int | None = None
+        self.last_observed_boottime_ns: int | None = None
+        self.progress_error: Exception | None = None
         self.submitted = 0
         self.drain_ns = 0
         self._i420 = np.empty((size[1] * 3 // 2, size[0]), dtype=np.uint8)
@@ -28,16 +34,57 @@ class HardwareEncoder:
         with self.log.open("x", encoding="utf-8") as log:
             self._process = subprocess.Popen([
                 "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-n",
+                "-stats_period", "0.5", "-progress", "pipe:1",
                 "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", f"{width}x{height}",
                 "-framerate", str(self.fps), "-i", "pipe:0", "-an", "-c:v", "h264_v4l2m2m",
                 "-num_output_buffers", "8", "-num_capture_buffers", "8",
                 "-b:v", str(self.bitrate), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.target),
-            ], stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=log, bufsize=0)
+            ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0)
         self._fd = self._process.stdin.fileno()
         os.set_blocking(self._fd, False)
         self._selector = DefaultSelector()
         self._selector.register(self._fd, EVENT_WRITE)
+        self._progress_thread = Thread(target=self._read_progress, name="ffmpeg-progress")
+        self._progress_thread.start()
         return self
+
+    def _read_progress(self) -> None:
+        try:
+            with self._process.stdout as source, self.progress.open("x", newline="", encoding="utf-8") as log:
+                writer = csv.writer(log)
+                writer.writerow(("observed_boottime_ns", "encoded_frames", "out_time_us", "progress"))
+                item: dict[str, str] = {}
+                for line in source:
+                    key, separator, value = line.decode(errors="replace").strip().partition("=")
+                    if not separator:
+                        continue
+                    item[key] = value
+                    if key == "progress":
+                        observed = clock_gettime_ns(CLOCK_BOOTTIME)
+                        writer.writerow((observed, item.get("frame"), item.get("out_time_us"), value))
+                        self.last_observed_boottime_ns = observed
+                        item.clear()
+        except (OSError, ValueError) as error:
+            self.progress_error = error
+
+    def completion_summary(self) -> dict:
+        with self.progress.open(encoding="utf-8", newline="") as file:
+            progress = list(csv.DictReader(file))
+        steady = [r for r in progress if r["progress"] == "continue" and int(r["encoded_frames"]) > 0]
+        rate = None
+        span = None
+        if len(steady) >= 2:
+            first, last = steady[0], steady[-1]
+            span = (int(last["observed_boottime_ns"])-int(first["observed_boottime_ns"]))/1e9
+            rate = (int(last["encoded_frames"])-int(first["encoded_frames"])) / span if span > 0 else None
+        return {
+            "clock": "CLOCK_BOOTTIME at FFmpeg progress observation",
+            "samples": len(progress), "sampling_period_s": 0.5,
+            "steady_encoded_fps_estimate": rate, "steady_sample_span_s": span,
+            "first_submission_ns": self.first_submit_boottime_ns,
+            "last_progress_observation_ns": self.last_observed_boottime_ns,
+            "final_reported_frame_count": int(progress[-1]["encoded_frames"]) if progress else None,
+        }
 
     def submit(self, bgra: NDArray[np.uint8]) -> tuple[int, int]:
         """Convert and synchronously submit a frame. Return conversion and pipe times (ns)."""
@@ -45,6 +92,8 @@ class HardwareEncoder:
         if bgra.shape != (height, width, 4) or bgra.dtype != np.uint8:
             raise ValueError("Encoder requires a matching BGRA/BGRX frame")
         started = perf_counter_ns()
+        if self.first_submit_boottime_ns is None:
+            self.first_submit_boottime_ns = clock_gettime_ns(CLOCK_BOOTTIME)
         cv2.cvtColor(bgra, cv2.COLOR_BGRA2YUV_I420, dst=self._i420)
         converted = perf_counter_ns()
         payload = memoryview(self._i420).cast("B")
@@ -74,12 +123,16 @@ class HardwareEncoder:
         except subprocess.TimeoutExpired:
             self._process.kill()
             self._process.wait()
+            self._progress_thread.join(timeout=2)
             if error_type is None:
                 raise TimeoutError(f"Hardware encoder drain timed out. See {self.log}") from None
             return
         self.drain_ns = perf_counter_ns()-started
+        self._progress_thread.join(timeout=2)
         if error_type is not None:
             return
+        if self._progress_thread.is_alive() or self.progress_error is not None:
+            raise RuntimeError("Encoder progress observation failed") from self.progress_error
         log_text = self.log.read_text(encoding="utf-8", errors="replace")
         if (result or "h264_v4l2m2m" not in log_text or "Using device /dev/video11" not in log_text
                 or "bcm2835-codec" not in log_text):
