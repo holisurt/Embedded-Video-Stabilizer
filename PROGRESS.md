@@ -44,3 +44,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - D2-ACQ-002 PASS. Independent MPU6050 capture at 200.03 Hz with startup bias and timing evidence. [Handoff](reports/handoff/D2-ACQ-002.md)
 - D2-SYNC-001 PASS for 360p bypass with 150 frames and 994 IMU observations. Physical clock fitting stays blocked. [Handoff](reports/handoff/D2-SYNC-001.md)
 - D2-NATIVE-001 PASS. C++17 V3D warp built and exercised from Python on the Pi. [Handoff](reports/handoff/D2-NATIVE-001.md)
+- D2-GPU-001 and D2-GPU-002 PASS. All 24 Pi CPU/GPU cases passed following the exact-texel shader correction. [Handoff](reports/handoff/D2-GPU-002.md)
+- D2-ENC-001 PASS. Hardware H.264 marker propagation and 30/30 strict decode verified for each of the three visible profiles. [Handoff](reports/handoff/D2-ENC-001.md)
+- D2-PREVIEW-001 SKIPPED for this session. The operator intentionally disconnected HDMI and deferred visual verification and preview-on benchmarks.
+- D2-PIPE-001 PASS for headless operation. The optimized 720p replay passed 30.08 FPS steady, 150/150 strict decode and all synthetic quality gates. The overload run fully accounted for 76 dropped and 74 emitted frames. [Handoff](reports/handoff/D2-PIPE-001.md)
+- D2-PERF-001 PASS. Six headless workloads per profile and a successful 720p30 120-second diagnostic with 3600/3600 decoded frames. The single independent startup bias rejection passed targeted retest with unchanged gates. [Benchmark handoff](reports/handoff/D2-PERF-001.md)
+- D2-CLOSE-001 PASS for headless pre-rig scope. The HDMI work is SKIPPED as directed. Rigid calibration and physical quality remain blocked. [Final report](reports/handoff/D2-CLOSE-001.md)

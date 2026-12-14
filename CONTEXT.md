@@ -31,7 +31,7 @@ The integrated `wlp6s0` adapter advertises AP mode. The external Realtek `wlxccb
 
 The operator verified a Raspberry Pi 4 Model B Rev 1.5 with 4 GB RAM, Raspberry Pi OS Lite ARM64, official 5.1 V / 3 A power, Wi-Fi and SSH. The Camera Module 2 V2.1 sustained approximately 30 FPS at 720p through the camera/ISP/encoder path. MPU6050 GY-521 is selected at I2C bus 1, address 0x68, nominally 200 Hz. Standalone EGL/GLES shader execution and V4L2 M2M H.264 passed component checks. See [hardware evidence](docs/HARDWARE.md).
 
-The camera and IMU are independently tested. The ordered mounting bracket is pending. Rigid-rig extrinsics, motion-based temporal calibration and real quality evaluation are BLOCKED. Concurrent acquisition, production GPU warp, encoding of GPU-processed frames and the demo network are UNVERIFIED. Day 1 host work and Day 2 component integration can proceed independently of the bracket.
+The camera and IMU are independently tested. The ordered mounting bracket is pending. Rigid-rig extrinsics, motion-based temporal calibration and real quality evaluation are BLOCKED. Day 2 verified concurrent acquisition, GPU warp and encoding of GPU-processed frames in headless diagnostic runs. Demo-network operation remains unverified.
 
 ## Engineering baseline
 
@@ -43,4 +43,4 @@ The private repository is `holisurt/Embedded-Video-Stabilizer` with remote `orig
 
 ## Day 2 pre-rig boundary
 
-The operator approved Python, C++17 and GLSL, with SystemC for modeling. The implemented pre-rig modes cover matched synthetic replay, live acquisition bypass and a labeled live diagnostic warp. The 360p30, 540p30 and 720p30 profiles use provisional bitrates of 1, 2 and 4 Mbps. The calibrated live mode remains blocked pending a rigid assembly and measured calibration. Host EGL equivalence is verified. Day 2 hardware checks use the verified Raspberry Pi 4 endpoint. [Runtime and deployment](docs/DAY2_RUNTIME.md)
+The operator approved Python, C++17 and GLSL, with SystemC for modeling. The implemented pre-rig modes cover matched synthetic replay, live acquisition bypass and a labeled live diagnostic warp. The 360p30, 540p30 and 720p30 profiles use provisional bitrates of 1, 2 and 4 Mbps. The calibrated live mode remains blocked pending a rigid assembly and measured calibration. Pi V3D equivalence, concurrent capture and processed-frame H.264 have passed. The 720p30 headless path held 3600 frames for its 120-second diagnostic; the independent physical quality and HDMI paths remain outside those results. [Runtime and deployment](docs/DAY2_RUNTIME.md)

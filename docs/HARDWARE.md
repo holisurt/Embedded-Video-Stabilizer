@@ -38,3 +38,12 @@ All five CSVs have zero non-monotonic intervals and zero gaps above 10 ms. The s
 - BLOCKED — Rigid camera–IMU mount (bracket ordered), extrinsic and motion-based temporal calibration, real stabilization quality. Independent captures represent separate experiments.
 - UNVERIFIED — Concurrent acquisition, sensor time semantics, production homography, GPU-processed hardware H.264, sustained integrated performance and demo hotspot/Ethernet. Day 2 component integration may proceed while the mount is pending.
 - Power down before attaching ribbon or GPIO wiring. Keep private device details and raw logs local. Use [D0-HW-001](../reports/handoff/D0-HW-001.md) for provenance.
+
+## Day 2 Pi runtime evidence
+
+Day 2 verified the same Pi 4 Rev 1.5 over strict host-key SSH, Debian ARM64, GCC 14.2.0, CMake 3.31.6 and Python 3.13.5. Native building used a local SDK extracted from the authorized Debian development packages and linked to the installed runtime. The Pi was not upgraded. The installed stack provided libcamera v0.8.0+rpt20261104, EGL 1.5, OpenGL ES 3.1 with Mesa 26.2.8 and V3D 4.2.14.0. See [environment handoff](../reports/handoff/D2-ENV-001.md).
+
+- IMX219 capture negotiated 640×360, 960×540 and 1280×720 XRGB8888 at approximately 30.0059 FPS with sensor mode 1920×1080 RAW. Observed strides were 2560, 3840 and 5120 bytes. All three independent 150-frame tests passed. [Camera handoff](../reports/handoff/D2-ACQ-001.md)
+- MPU6050 independent acquisition measured 200.03 Hz plus a successful stationary bias window. The 360p concurrent bypass measured 200.00 Hz across the camera observation window. Timestamp semantics and remaining physical alignment limitations are documented. [IMU handoff](../reports/handoff/D2-ACQ-002.md) · [Concurrent handoff](../reports/handoff/D2-SYNC-001.md)
+- V3D executed the homography shader and 24 numerical comparisons passed. V4L2 M2M `/dev/video11` received converted GPU-processed frames at all three sizes. Each 30-frame marker clip decoded exactly and confirmed the intended moved image content. [GPU handoff](../reports/handoff/D2-GPU-002.md) · [Encoder handoff](../reports/handoff/D2-ENC-001.md)
+- Both HDMI connectors reported disconnected and the operator intentionally deferred physical display and preview-enabled benchmarking. Preview status is SKIPPED for this session.

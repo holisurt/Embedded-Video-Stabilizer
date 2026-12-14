@@ -37,7 +37,7 @@ The Pi, camera, selected MPU6050, EGL/GLES context and standalone H.264 encoder 
 
 The hybrid implementation retains Python for timing, orientation and orchestration, and uses a C++17 EGL/GLES shared library with a GLSL homography shader. Hardware modes use diagnostic warps or bypass. Resolution profiles are 360p30, 540p30 and 720p30.
 
-The host EGL comparisons have passed. Use the scoped deployment, benchmark and HDMI commands in [Day 2 runtime](docs/DAY2_RUNTIME.md).
+The Pi passed the three 30-second headless profiles and a 120-second 720p30 diagnostic with all 3600 frames decoded. Use 720p30 for the validated headless demo. [Day 2 runtime](docs/DAY2_RUNTIME.md) · [Pre-rig handoff](reports/handoff/D2-CLOSE-001.md)
 
 ## Repository guide
 
