@@ -15,6 +15,24 @@ from embedded_video_stabilizer.telemetry import WorkloadClock, intervals, percen
 from embedded_video_stabilizer.ui import BYPASS_LABEL, DIAGNOSTIC_LABEL
 
 
+def summarize_imu_csv(path: Path, active_start: int, active_end: int) -> dict:
+    """Keep numeric columns only, so a long capture does not retain raw CSV rows."""
+    timestamps = []
+    read_times = []
+    drops = 0
+    for row in rows(path):
+        observed = int(row["ready_ns"])
+        if active_start <= observed <= active_end:
+            timestamps.append(observed)
+            read_times.append(int(row["read_complete_ns"])-int(row["read_start_ns"]))
+            drops += row["status"] != "queued"
+    return {
+        **intervals(timestamps, gap_ns=10_000_000),
+        "read_time": percentiles_ns(read_times),
+        "active_queue_drops": drops,
+    }
+
+
 def run_live(
     target: Path, config: dict, *, library: Path | None, diagnostic: bool, duration_s: int,
     sensors: str, encoder: bool, preview: bool, direct_preview: bool, rotate_180: bool,
@@ -137,13 +155,9 @@ def run_live(
         if host_times:
             active_start, active_end = host_times[0], host_times[-1]
     if imu:
-        logs = list(rows(target / "imu.csv"))
-        active = [row for row in logs if active_start <= int(row["ready_ns"]) <= active_end]
         imu_metrics = {
-            **intervals([int(row["ready_ns"]) for row in active], gap_ns=10_000_000),
-            "read_time": percentiles_ns(int(row["read_complete_ns"])-int(row["read_start_ns"]) for row in active),
+            **summarize_imu_csv(target / "imu.csv", active_start, active_end),
             "observed_queue_high_water": imu.peak, "queue_drops_total_including_warmup": imu.dropped,
-            "active_queue_drops": sum(row["status"] != "queued" for row in active),
             "bias_estimate": bias_info, "acquisition_clock": "CLOCK_BOOTTIME",
             "estimated_sample_event": "host observation of data-ready; physical sample time unobserved",
             "register_counts_columns": "ax,ay,az,temp,gx,gy,gz (signed big-endian 16 bit)",

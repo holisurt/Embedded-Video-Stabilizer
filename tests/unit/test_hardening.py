@@ -161,3 +161,27 @@ class RuntimeHardeningTest(TestCase):
                 np.testing.assert_allclose(flat[256:320], 90, atol=1)
                 np.testing.assert_allclose(flat[320:], 240, atol=1)
                 self.assertIs(converter.convert(red), converter.output)
+
+    def test_imu_summary_preserves_window_and_discards_large_raw_columns(self):
+        import tracemalloc
+        from embedded_video_stabilizer.live import summarize_imu_csv
+
+        def observations(_path):
+            for index in range(10_002):
+                start = index*5_000_000
+                yield {"ready_ns": str(start), "read_start_ns": str(start+1000),
+                       "read_complete_ns": str(start+2_001_000), "status": "queued" if index != 5 else "drop_newest",
+                       "raw_unused_columns": f"{index:02048d}"}
+
+        with patch("embedded_video_stabilizer.live.rows", observations):
+            tracemalloc.start()
+            try:
+                summary = summarize_imu_csv(Path("unused.csv"), 5_000_000, 50_000_000_000)
+                _, peak = tracemalloc.get_traced_memory()
+            finally:
+                tracemalloc.stop()
+        self.assertEqual(summary["count"], 10_000)
+        self.assertEqual(summary["active_queue_drops"], 1)
+        self.assertEqual(summary["fps_or_hz"], 200)
+        self.assertEqual(summary["read_time"]["median_ms"], 2)
+        self.assertLess(peak, 5*1024*1024)
