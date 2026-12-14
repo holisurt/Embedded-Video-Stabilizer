@@ -2,6 +2,7 @@
 
 import os
 from pathlib import Path
+import subprocess
 from tempfile import TemporaryDirectory
 from threading import Event
 import unittest
@@ -11,11 +12,28 @@ from embedded_video_stabilizer.gpu import NativeWarp
 from embedded_video_stabilizer.stab.warp import WarpRequest
 
 from embedded_video_stabilizer.config import load_config
+from embedded_video_stabilizer.encode import verify_video
 from embedded_video_stabilizer.hybrid import run_synthetic
 from embedded_video_stabilizer.recording import rows
 from embedded_video_stabilizer.synthetic import generate_dataset
 
 ROOT = Path(__file__).resolve().parents[2]
+
+
+class VideoVerificationTest(unittest.TestCase):
+    def test_strict_decode_count_and_profile(self):
+        with TemporaryDirectory() as temporary:
+            clip = Path(temporary) / "known.mp4"
+            subprocess.run([
+                "ffmpeg", "-nostdin", "-v", "error", "-f", "lavfi", "-i", "color=size=64x32:rate=30",
+                "-frames:v", "7", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip),
+            ], check=True, timeout=30)
+            under_test = verify_video(clip, size=(64, 32), fps=30, frames=7)
+            self.assertEqual(under_test["nb_read_frames"], "7")
+            with self.assertRaisesRegex(RuntimeError, "reported 7 frames"):
+                verify_video(clip, size=(64, 32), fps=30, frames=8)
+            with self.assertRaisesRegex(RuntimeError, "submitted profile"):
+                verify_video(clip, size=(64, 32), fps=25, frames=7)
 
 
 class HybridBridgeTest(unittest.TestCase):

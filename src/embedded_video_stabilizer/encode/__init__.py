@@ -155,18 +155,27 @@ class HardwareEncoder:
 
 def verify_video(path: Path, *, size: tuple[int, int], fps: int, frames: int) -> dict:
     verify_timeout = max(180, 60 + frames / fps)
-    subprocess.run(["ffmpeg", "-nostdin", "-v", "error", "-xerror", "-i", str(path), "-f", "null", "-"],
-                   check=True, timeout=verify_timeout)
     result = subprocess.run([
-        "ffprobe", "-v", "error", "-count_frames", "-select_streams", "v:0", "-show_entries",
-        "stream=codec_name,width,height,coded_width,coded_height,avg_frame_rate,nb_read_frames,bit_rate:format=size",
+        "ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+        "stream=codec_name,width,height,coded_width,coded_height,avg_frame_rate,bit_rate:format=size",
         "-of", "json", str(path),
-    ], check=True, capture_output=True, text=True, timeout=verify_timeout)
+    ], check=True, capture_output=True, text=True, timeout=30)
     info = json.loads(result.stdout)
+    if not info.get("streams"):
+        raise RuntimeError("Encoded output has no video stream")
     stream = info["streams"][0]
     if (
         stream["codec_name"] != "h264" or (stream["width"], stream["height"]) != size
-        or stream["avg_frame_rate"] != f"{fps}/1" or int(stream["nb_read_frames"]) != frames
+        or stream["avg_frame_rate"] != f"{fps}/1"
     ):
-        raise RuntimeError(f"Encoded video differs from submitted profile and frame count: {stream}")
-    return stream | {"file_size_bytes": int(info["format"]["size"])}
+        raise RuntimeError(f"Encoded video differs from submitted profile: {stream}")
+    decoded = subprocess.run([
+        "ffmpeg", "-nostdin", "-v", "error", "-xerror", "-nostats", "-stats_period", "60",
+        "-progress", "pipe:1", "-i", str(path), "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "null", "-",
+    ], check=True, stdout=subprocess.PIPE, text=True, timeout=verify_timeout)
+    last_report = decoded.stdout.rsplit("progress=continue\n", 1)[-1].splitlines()
+    frame_value = next((line.removeprefix("frame=").strip() for line in last_report
+                        if line.startswith("frame=")), "")
+    if last_report[-1:] != ["progress=end"] or not frame_value.isdecimal() or int(frame_value) != frames:
+        raise RuntimeError(f"Strict decode reported {frame_value or 'unknown'} frames, expected {frames}")
+    return stream | {"nb_read_frames": str(frames), "file_size_bytes": int(info["format"]["size"])}
