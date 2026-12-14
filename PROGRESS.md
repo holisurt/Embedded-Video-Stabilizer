@@ -28,3 +28,7 @@ PASS — native-rate world-to-camera gyro integration and explicit signed timing
 ## D1-CORE-002
 
 PASS — validated typed calibration, bounded smoothing with exact tail drain, and reusable geometric warp request with OpenCV inverse sampling. Host smoke exit 0 with 24 unit and 2 integration tests plus SystemC. Alternating shake retained about 48.39% of the original interior amplitude with the slow test slope preserved. See [handoff](reports/handoff/D1-CORE-002.md).
+
+## D1-CORE-003
+
+PASS — deterministic stationary, shake and deliberate 720p30 scenarios, offline replay, software MP4, pose/warp lineage and quantitative evaluation. The verified run kept 150/150 frames per clip, with maximum orientation error 0.008251° and synthetic shake jitter reduction 51.55%. The deliberate clip retained 3.021 °/s of the intended 3 °/s and reduced jitter 51.53%. See [handoff](reports/handoff/D1-CORE-003.md).

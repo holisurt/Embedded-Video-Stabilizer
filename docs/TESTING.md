@@ -2,29 +2,29 @@
 
 Use `PASS`, `FAIL`, `BLOCKED`, `SKIPPED`, `UNVERIFIED` and `PLANNED` as described in AGENTS.md. Record command, run time, relevant configuration, device and tool versions, exit code, observations and a local log reference for longer runs. A capability listing, synthetic result, or a compiler test can only pass its stated check.
 
-| Test ID | Procedure and acceptance | Day 0 |
+| Test ID | Procedure and acceptance | Current evidence |
 | --- | --- | --- |
 | HOST-ENV | Run `scripts/check_host.sh`; required tools report versions and NumPy/OpenCV import. | PASS |
 | HOST-CFG | Parse defaults and overlays, validate backend and queue constraints, and reject missing/unmeasured hardware calibration. | PASS |
 | HOST-LAYOUT | Import each module in the src layout without device dependencies. | PASS |
 | HOST-WARP | Verify on synthetic 1280×720 image that identity preserves pixels and known translation moves the marker exactly. | PASS |
 | TOOL-SC | Build and link C++17 SystemC; observe five frames at 33.333 ms intervals ending at 166.665 ms simulation time. | PASS |
-| PI-BOOT | Cold boot verified Raspberry Pi OS Lite 64-bit image and record model, OS, architecture and RAM. | BLOCKED |
-| PI-SSH | Connect to the operator-confirmed endpoint and known host key; verify board identity in the remote shell. | BLOCKED |
-| PI-PWR | Confirm suitable supply; record current and historical throttling at idle and under the agreed sustained workload. | BLOCKED |
-| CAM-ID | Detect physically installed camera and record actual sensor and supported modes. | BLOCKED |
-| CAM-META | Capture real frames at selected mode; record per-frame sensor timestamp, clock domain, exposure, host time and any gaps. Verify semantic reference against device documentation or device evidence. | BLOCKED |
-| IMU-ID | Verify selected breakout, wiring, bus and device identity with the approved procedure. | BLOCKED |
-| IMU-RATE | Record stationary and motion samples, measured rate, loss, FIFO behavior and acquisition vs. read timestamp quality. | BLOCKED |
+| PI-BOOT | Cold boot verified Raspberry Pi OS Lite 64-bit image and record model, OS, architecture and RAM. | PASS, operator-reported |
+| PI-SSH | Connect to the operator-confirmed endpoint and known host key; verify board identity in the remote shell. | PASS, operator-reported |
+| PI-PWR | Confirm suitable supply; record current and historical throttling at idle and under the agreed sustained workload. | PASS for operator-reported supply and camera workload |
+| CAM-ID | Detect physically installed camera and record actual sensor and supported modes. | PASS, local capture log and operator report |
+| CAM-META | Capture real frames at selected mode; record per-frame sensor timestamp, clock domain, exposure, host time and any gaps. Verify semantic reference against device documentation or device evidence. | UNVERIFIED absolute semantics. Relative PTS cadence PASS. |
+| IMU-ID | Verify selected breakout, wiring, bus and device identity with the approved procedure. | PASS, local component logs |
+| IMU-RATE | Record stationary and motion samples, measured rate, loss, FIFO behavior and acquisition vs. read timestamp quality. | PASS for component timing. UNVERIFIED loss/completeness and sensor acquisition timing. |
 | CAL | Capture chessboard and stationary/motion measurements from a rigid rig, validate intrinsics/extrinsics and temporal fit, and report residuals. | BLOCKED |
-| SYNCH | Recover injected positive and negative offsets within a fixture-specific tolerance. For real capture, use device clock evidence, timing quality and motion alignment residuals. | PLANNED |
-| QUAT | Verify known angles and axes, noncommuting updates, normalization and sign continuity. | PLANNED |
-| CPU-WARP | Verify project homography direction and crop on deterministic fixtures, including invalid regions. HOST-WARP checks the library only. | PLANNED |
-| GPU-WARP | Verify EGL/GLES backend/renderer and match CPU output within a documented workload tolerance. | BLOCKED |
-| ENC-HW | Prove hardware input from GPU-processed frames, identify node/driver, then decode H.264 and check the warped content and timestamps. | BLOCKED |
+| SYNCH | Recover injected positive and negative offsets within a fixture-specific tolerance. For real capture, use device clock evidence, timing quality and motion alignment residuals. | PASS synthetic. Real motion fit BLOCKED. |
+| QUAT | Verify known angles and axes, noncommuting updates, normalization and sign continuity. | PASS |
+| CPU-WARP | Verify project homography direction and crop on deterministic fixtures, including invalid regions. HOST-WARP checks the library only. | PASS |
+| GPU-WARP | Verify EGL/GLES backend/renderer and match CPU output within a documented workload tolerance. | UNVERIFIED homography. Context and shader readback PASS per operator. |
+| ENC-HW | Prove hardware input from GPU-processed frames, identify node/driver, then decode H.264 and check the warped content and timestamps. | UNVERIFIED processed-frame input. Standalone encoder PASS. |
 | PIPELINE | On the calibrated rig, record and replay synchronized metadata and produce decodable raw and stabilized outputs with accounted frame lineage. | BLOCKED |
 | SUSTAIN | Run at the proposed target; record run duration, effective FPS, latency, drops, thermal flags, utilization and memory. Agree acceptance bounds before the run. | BLOCKED |
-| EVAL | Analyze aligned raw, gyro, and feature baseline when available for the same source. Include reproducible motion, ITF and crop/distortion measures. | PLANNED |
+| EVAL | Analyze aligned raw, gyro, and feature baseline when available for the same source. Include reproducible motion, ITF and crop/distortion measures. | PASS synthetic. Real quality BLOCKED. |
 | NET-AP | Read advertised host adapter capabilities. | PASS |
 | NET-DEMO | Verify Pi association, address, SSH/demo path and local operation without Internet. Record Ethernet fallback result when available. | UNVERIFIED |
 
@@ -33,3 +33,17 @@ Use `PASS`, `FAIL`, `BLOCKED`, `SKIPPED`, `UNVERIFIED` and `PLANNED` as describe
 ## Benchmark evidence
 
 Use the workload and evidence plan in [benchmarks/README.md](../benchmarks/README.md). Record comparison settings in the evaluation report. A frozen scene, removal of intentional motion, or aggressive crops can inflate stability metrics.
+
+## Day 1 fixture gates
+
+The following gates are set before running the deterministic 720p30 workload. Use five seconds (150 frames) per scenario, 200 Hz synchronized synthetic gyro, 15 frames of lookahead, strength 0.5, zoom 1.15 and queue capacity 24. All generated clips must decode fully with matching dimensions/rate, exactly 150 frame IDs and zero losses. Evaluation uses the original timestamp rows and decodes to EOF.
+
+| Gate | Threshold and rationale |
+| --- | --- |
+| Orientation | Maximum geodesic reconstruction error ≤0.03° for 2° sinusoidal roll at 5 Hz plus a linear roll in the deliberate-motion case. At 200 Hz, trapezoidal integration and interpolation contribute sub-hundredth-degree errors for this signal, with margin for frame timestamp rounding. |
+| Stationary | Jitter ≤1e-6 °/s in both trajectories, zero invalid warp pixels and all marker frames tracked. This tolerance covers numerical roundoff. |
+| Shake | ≥35% angular high-frequency reduction, measured by RMS successive differences of interval angular velocity. The broad symmetric window suppresses the 5 Hz component, and blending at strength 0.5 leaves approximately half the amplitude. |
+| Deliberate motion | Interior slow roll slope error ≤5% relative to injected 3 °/s, and ≥35% high-frequency reduction. The linear trend is preserved by a symmetric averaging window away from boundaries. |
+| Crop and image marker | Max invalid area ≤0.1% per rendered frame at zoom 1.15 on these scenes, with explicit per-frame masks summarized in CSV. Track the same magenta marker in all frames of both decoded clips. For moving scenarios, its RMS residual against the intended analytic projection must improve ≥25% with the same center zoom in the raw and stabilized coordinate systems. Margin allows for codec and edge-window effects. |
+
+Throughput is elapsed wall time from loading replay inputs through closing the software writer and writing lineage. Fixture synthesis and evaluation are timed separately. These gates cover synthetic algorithm behavior only.
