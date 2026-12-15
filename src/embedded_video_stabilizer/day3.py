@@ -33,6 +33,10 @@ EXPERIMENT_IDS = {
     "fit": "D3-ROLL-FIT-001",
     "evaluation": "D3-EVAL-CAPTURE-001",
     "evaluate": "D3-OFFLINE-001",
+    "live-preflight": "D3B-B04.1",
+    "live-stationary": "D3B-B04.2",
+    "live-roll": "D3B-B04.3",
+    "live-sustain": "D3B-B04.4",
 }
 CAPTURE_PHASES = (
     "Keep the rig stationary for startup bias and the first 4 seconds of video. "

@@ -32,6 +32,8 @@ class RollDecision:
     reason: str
     pose: SmoothedOrientation | None = None
     request: WarpRequest | None = None
+    lookahead_sensor_ns: int | None = None
+    lookahead_observed_ns: int | None = None
 
 
 @dataclass(frozen=True)
@@ -95,7 +97,7 @@ class RollStream:
         rate = np.asarray(omega_rad_s, dtype=float)
         if rate.shape != (3,) or not np.isfinite(rate).all():
             raise ValueError("Expected three finite gyro rates in rad/s")
-        missing = sample_id - self._last_imu_id - 1
+        missing = sample_id - self._last_imu_id - 1 if previous is not None else 0
         self.imu_missing_ids += missing
         self.imu_timing_gaps += dt_ns >= IMU_GAP_NS
         self.imu_invalid += not valid
@@ -205,9 +207,10 @@ class RollStream:
         return None, None, "imu_discontinuity"
 
     def _emit_pose(self, pose: SmoothedOrientation) -> None:
+        last = self.associated[-1]
         frame = self.associated.popleft()
         request = self.geometry.request(pose.measured, pose.smoothed)
-        self._emit(RollDecision(frame, "stabilized", "", pose, request))
+        self._emit(RollDecision(frame, "stabilized", "", pose, request, last.sensor_ns, last.observed_ns))
 
     def _drain_window(self) -> None:
         if self._active_segment is not None:

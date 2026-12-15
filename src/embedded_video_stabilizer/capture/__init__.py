@@ -32,6 +32,7 @@ class CameraSource:
     def __init__(
         self, size: tuple[int, int], *, fps: int, capacity: int, rotate_180: bool,
         observe: Callable[[CameraFrame, str], None], limit_frames: int, direct_preview: bool = False,
+        verify_transform: bool = False,
     ) -> None:
         self.size = size
         self.fps = fps
@@ -39,6 +40,7 @@ class CameraSource:
         self.observe = observe
         self.limit_frames = limit_frames
         self.direct_preview = direct_preview
+        self.verify_transform = verify_transform
         self.finished = Event()
         self.pending: Queue[CameraFrame] = Queue(maxsize=capacity)
         if capacity < 1 or fps <= 0 or min(size) <= 0 or limit_frames <= 0:
@@ -60,14 +62,18 @@ class CameraSource:
         self._mapped_array = MappedArray
         period_us = round(1_000_000 / self.fps)
         try:
+            flipped = int(self.rotate_180)
+            requested_transform = Transform(hflip=flipped, vflip=flipped)
             config = camera.create_video_configuration(
                 main={"size": self.size, "format": "XRGB8888"},
-                transform=Transform(hflip=int(self.rotate_180), vflip=int(self.rotate_180)),
+                transform=requested_transform,
                 buffer_count=4, queue=False,
                 controls={"FrameDurationLimits": (period_us, period_us)},
             )
             camera.configure(config)
             active = camera.camera_configuration()
+            if self.verify_transform and active.get("transform") != requested_transform:
+                raise RuntimeError("Active libcamera transform differs from the requested rotation")
             main = active["main"]
             width, height = self.size
             if (tuple(main["size"]) != self.size or main["format"] != "XRGB8888"
@@ -81,6 +87,8 @@ class CameraSource:
                 "camera_timestamp": "libcamera SensorTimestamp (ns), documented CLOCK_BOOTTIME",
                 "host_timestamp": "CLOCK_BOOTTIME at entry to Picamera2 post_callback",
             }
+            if self.verify_transform:
+                self.configuration["active_transform"] = {"hflip": flipped, "vflip": flipped, "transpose": 0}
             camera.post_callback = self._on_request
             camera.start(show_preview=Preview.DRM if self.direct_preview else False)
         except BaseException:

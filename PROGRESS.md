@@ -82,3 +82,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - Phase 3A PASS by Technical Lead review. Prototype V1 produced 43.304742% rotation RMS reduction on the held-out 540p30 clip. The checkpoint is `32e461d`; all 15 transferred run manifests and relevant provenance links passed local verification.
 - Streaming PASS on host. All 600 source frames matched exactly, with zero quaternion and warp deltas against the same-host offline implementation. Re-encoded visuals gave 43.278712% RMS reduction, with 599 common pairs and zero invalid pixels. The 52 unit, 17 integration, 3 native and SystemC checks passed.
 - D3B-B03 prepared. Host EGL parity passed on llvmpipe. Pi V3D replay and its paced/unpaced timing await the operator. Live capture, H.264 of stabilized output and processed HDMI remain PLANNED. [Phase B protocol](docs/DAY3B.md) · [Operator handoff](reports/handoff/D3B-B03.md)
+
+## D3B-B03 closeout and D3B-B04 live roll
+
+- D3B-B03 PASS on Pi at `34d6fd8`. Verified all 18 transferred files across three sealed runs. V3D parity retained 600/600 frames, 100% mask agreement and 8/8 synthetic cases. Steady processing was 39.0991 FPS unpaced and 30.0069 FPS paced. [Closeout](reports/handoff/D3B-B03-CLOSE.md)
+- D3B-B04 software ready. Headless experimental live roll pins the accepted fit, checks the negotiated camera signature, validates fresh stationary bias and records independent acquisition and GPU outcomes. Host regression passed 52 unit, 26 integration, 3 native and SystemC checks. The accepted Phase 3A data retained exact CPU replay parity after the change.
+- Pi live behavior remains UNVERIFIED. B04.1 is the next operator experiment. Headless stationary, motion and sustained experiments each await review of their predecessor. Processed HDMI, H.264 and independent live quality remain PLANNED. [Handoff](reports/handoff/D3B-B04.md)
