@@ -47,4 +47,4 @@ The operator approved Python, C++17 and GLSL, with SystemC for modeling. The imp
 
 ## Day 3 operator workflow
 
-The operator selected cardboard Prototype V1 for the final academic prototype, reported the fan off and repositioned the camera. The current image rotation and all rig-specific calibration are UNVERIFIED. The Technical Lead supervises physical experiments and accepts results. The operator runs each device experiment. Codex prepares the software, host regression and offline evidence. [Day 3 roll protocol](docs/DAY3_ROLL.md)
+The operator selected cardboard Prototype V1 for the final academic prototype and confirmed the final 0° orientation with the fan off. The Technical Lead accepted the independent Phase 3A 540p30 offline roll result, with 43.304742% image rotation RMS reduction and zero invalid pixels. The roll axis and offset are provisional for this mount and camera signature. The Technical Lead supervises physical experiments and accepts results. The operator runs each device experiment. Codex prepares the software, host regression and offline evidence. [Phase 3A protocol](docs/DAY3_ROLL.md) · [Phase 3B roadmap](docs/DAY3B.md)

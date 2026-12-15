@@ -4,8 +4,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 
-if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ ]]; then
-    printf 'BLOCKED Usage: %s user@confirmed-host [full-commit-sha]\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 3 || ! "$1" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ || ${3:-} != "" && ${3:-} != --native ]]; then
+    printf 'BLOCKED Usage: %s user@confirmed-host [full-commit-sha [--native]]\n' "$0" >&2
     exit 2
 fi
 endpoint=$1
@@ -18,6 +18,14 @@ revision=$(git rev-parse --verify "$revision^{commit}")
 if ! git cat-file -e "$revision:src/embedded_video_stabilizer/day3.py"; then
     printf 'BLOCKED Selected commit does not contain the Day 3 toolkit.\n' >&2
     exit 2
+fi
+paths=(src configs outputs/.gitkeep)
+if [[ ${3:-} == --native ]]; then
+    if ! git cat-file -e "$revision:scripts/build_pi_day3b.sh"; then
+        printf 'BLOCKED Selected commit does not contain the Phase B native build helper.\n' >&2
+        exit 2
+    fi
+    paths+=(native scripts/build_pi_day3b.sh scripts/package_day3b_evidence.py)
 fi
 
 connector=(ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6 "$endpoint")
@@ -39,7 +47,7 @@ if [[ ! "$remote" =~ ^/[a-zA-Z0-9_./-]+/project16-day3/run\.[a-zA-Z0-9]+$ ]]; th
     exit 2
 fi
 
-git archive --format=tar "$revision" src configs outputs/.gitkeep | "${connector[@]}" "
+git archive --format=tar "$revision" "${paths[@]}" | "${connector[@]}" "
     set -eu
     cd '$remote'
     tar -xf -

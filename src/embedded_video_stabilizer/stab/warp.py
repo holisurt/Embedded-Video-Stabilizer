@@ -42,6 +42,21 @@ def center_zoom(image_size_px: tuple[int, int], zoom: float) -> NDArray[np.float
     return np.array([[zoom, 0, (1-zoom)*cx], [0, zoom, (1-zoom)*cy], [0, 0, 1]])
 
 
+class CenteredRollWarp:
+    """Square-pixel optical-axis approximation used by the experimental roll modes."""
+
+    def __init__(self, size: tuple[int, int], zoom: float) -> None:
+        self.size = size
+        self.zoom = center_zoom(size, zoom)
+        self.center = np.eye(3)
+        self.center[:2, 2] = (np.asarray(size)-1)/2
+        self.inverse_center = np.linalg.inv(self.center)
+
+    def request(self, measured: ArrayLike, smoothed: ArrayLike) -> WarpRequest:
+        rotation = to_rotation_matrix(smoothed) @ to_rotation_matrix(measured).T
+        return WarpRequest(self.size, self.zoom @ self.center @ rotation @ self.inverse_center)
+
+
 def rotation_warp(
     calibration: Calibration, measured_wxyz: ArrayLike, smoothed_wxyz: ArrayLike, *, zoom: float
 ) -> WarpRequest:

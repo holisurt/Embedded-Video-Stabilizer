@@ -152,7 +152,12 @@ def integrate_gyro(
     for i, (left, right) in enumerate(zip(timestamps, timestamps[1:])):
         dt_s = (right - left) * 1e-9
         mean_rate = (rates[i] + rates[i + 1]) / 2
-        updated = normalize(multiply(from_rotation_vector(-mean_rate * dt_s), q))
-        q = -updated if updated @ q < 0 else updated
+        q = integrate_body_step(q, mean_rate, dt_s)
         quaternions.append(q)
     return OrientationTrajectory(timestamps, np.array(quaternions), alignment.camera, series.max_gap_ns)
+
+
+def integrate_body_step(q: Quaternion, mean_rate_rad_s: NDArray[np.float64], dt_s: float) -> Quaternion:
+    """Advance a world-to-camera quaternion over a supported body-rate interval."""
+    updated = normalize(multiply(from_rotation_vector(-mean_rate_rad_s * dt_s), q))
+    return -updated if updated @ q < 0 else updated

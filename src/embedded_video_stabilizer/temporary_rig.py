@@ -26,9 +26,9 @@ from embedded_video_stabilizer.imu.live_capture import logged_imu, startup_bias
 from embedded_video_stabilizer.recording import (
     decode_video, frame_pts_ns, read_json, rows, software_writer, staged_directory, write_json, write_rows,
 )
-from embedded_video_stabilizer.stab.orientation import integrate_gyro, to_rotation_matrix
+from embedded_video_stabilizer.stab.orientation import integrate_gyro
 from embedded_video_stabilizer.stab.smoothing import OrientationSmoother
-from embedded_video_stabilizer.stab.warp import WarpRequest, center_zoom, warp_cpu
+from embedded_video_stabilizer.stab.warp import CenteredRollWarp, WarpRequest, warp_cpu
 from embedded_video_stabilizer.sync import ClockAlignment, ClockDomain, TimestampQuality, ordered_ns
 
 SIZE = (960, 540)
@@ -391,11 +391,8 @@ def evaluate(path: Path, calibration: Path, target: Path) -> dict:
         raise ValueError("Evaluation requires a separate compatible roll take and a bounded provisional fit")
     left, right, a, b = covered_section(take, 0, provisional["offset_ns"])
     smooth = stabilized_poses(take, provisional, left, right, a, b)
-    zoom = center_zoom(SIZE, CROP_ZOOM)
-    identity = WarpRequest(SIZE, zoom)
-    center = np.eye(3)
-    center[:2, 2] = (np.asarray(SIZE)-1)/2
-    inverse_center = np.linalg.inv(center)
+    geometry = CenteredRollWarp(SIZE, CROP_ZOOM)
+    identity = WarpRequest(SIZE, geometry.zoom)
     frame_count = 0
     ledger = []
     with staged_directory(target) as stage:
@@ -410,8 +407,7 @@ def evaluate(path: Path, calibration: Path, target: Path) -> dict:
                 if not left <= i < right:
                     continue
                 pose = smooth[i-left]
-                rotation = to_rotation_matrix(pose.smoothed) @ to_rotation_matrix(pose.measured).T
-                request = WarpRequest(SIZE, zoom @ center @ rotation @ inverse_center)
+                request = geometry.request(pose.measured, pose.smoothed)
                 before, _ = warp_cpu(frame, identity)
                 after, mask = warp_cpu(frame, request)
                 raw.write(before)

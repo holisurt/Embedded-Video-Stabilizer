@@ -76,3 +76,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 - PASS on host. The Day 3 CLI adds operator-gated preflight, stationary gyro checks, orientation proof, roll capture, fit and independent offline evaluation. Host regression passed 43 unit, 17 integration and 3 native tests, plus SystemC. Synthetic data recovered both offset signs and produced same-crop comparison video with unchanged source footage.
 - UNVERIFIED on Prototype V1. Pi deployment, physical preflight, final orientation, calibration and real quality await the operator. The next reviewed experiment is D3-PREFLIGHT-001. [Handoff](reports/handoff/D3-ROLL-001.md) · [Commands and gates](docs/DAY3_ROLL.md)
+
+## D3B-B01/B02 · Bounded streaming and accepted-data replay
+
+- Phase 3A PASS by Technical Lead review. Prototype V1 produced 43.304742% rotation RMS reduction on the held-out 540p30 clip. The checkpoint is `32e461d`; all 15 transferred run manifests and relevant provenance links passed local verification.
+- Streaming PASS on host. All 600 source frames matched exactly, with zero quaternion and warp deltas against the same-host offline implementation. Re-encoded visuals gave 43.278712% RMS reduction, with 599 common pairs and zero invalid pixels. The 52 unit, 17 integration, 3 native and SystemC checks passed.
+- D3B-B03 prepared. Host EGL parity passed on llvmpipe. Pi V3D replay and its paced/unpaced timing await the operator. Live capture, H.264 of stabilized output and processed HDMI remain PLANNED. [Phase B protocol](docs/DAY3B.md) · [Operator handoff](reports/handoff/D3B-B03.md)
