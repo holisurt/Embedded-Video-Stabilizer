@@ -47,3 +47,7 @@ Day 2 verified the same Pi 4 Rev 1.5 over strict host-key SSH, Debian ARM64, GCC
 - MPU6050 independent acquisition measured 200.03 Hz plus a successful stationary bias window. The 360p concurrent bypass measured 200.00 Hz across the camera observation window. Timestamp semantics and remaining physical alignment limitations are documented. [IMU handoff](../reports/handoff/D2-ACQ-002.md) · [Concurrent handoff](../reports/handoff/D2-SYNC-001.md)
 - V3D executed the homography shader and 24 numerical comparisons passed. V4L2 M2M `/dev/video11` received converted GPU-processed frames at all three sizes. Each 30-frame marker clip decoded exactly and confirmed the intended moved image content. [GPU handoff](../reports/handoff/D2-GPU-002.md) · [Encoder handoff](../reports/handoff/D2-ENC-001.md)
 - Both HDMI connectors reported disconnected and the operator intentionally deferred physical display and preview-enabled benchmarking. Preview status is SKIPPED for this session.
+
+## Day 3B recorded V3D replay
+
+The operator's accepted Raspberry Pi 4 replay at `34d6fd8` used V3D 4.2.14.0, EGL 1.5 and OpenGL ES 3.1. The ARM64 build and three native CTests passed. Recorded parity covered 600/600 frames, eight synthetic geometry cases and 100% valid-mask agreement. Paced processing reached 30.0069 steady FPS. Start and end throttle observations were `0x0`. The experiment exercised prerecorded inputs with the native warp. B04 will verify concurrent live acquisition and gyro-directed V3D processing separately. [B03 evidence closeout](../reports/handoff/D3B-B03-CLOSE.md)
