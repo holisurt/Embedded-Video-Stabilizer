@@ -1,6 +1,6 @@
 """Stationary startup and bounded, asynchronous IMU CSV recording."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import csv
 import gc
 from pathlib import Path
@@ -10,7 +10,7 @@ from time import monotonic
 
 from embedded_video_stabilizer.imu import IMU_GAP_NS
 from embedded_video_stabilizer.imu.mpu6050 import (
-    TIMING_FIELDS, ImuObservation, Mpu6050Source, _now_ns, stationary_bias,
+    DETAILED_TIMING_FIELDS, TIMING_FIELDS, ImuObservation, Mpu6050Source, _now_ns, stationary_bias,
 )
 
 BATCH_ROWS = 16
@@ -46,7 +46,7 @@ def gc_trace(path: Path, enabled: bool):
 
 
 @contextmanager
-def observation_writer(writer, batch: bool):
+def observation_writer(writer, batch: bool, *, batch_trace=None):
     if not batch:
         yield writer.writerow
         return
@@ -58,7 +58,13 @@ def observation_writer(writer, batch: bool):
         nonlocal failure
         try:
             while (job := jobs.get()) is not None:
-                writer.writerows(job)
+                submitted, observations = job
+                if batch_trace is None:
+                    writer.writerows(observations)
+                else:
+                    started = _now_ns()
+                    writer.writerows(observations)
+                    batch_trace.writerow((observations[0][0], observations[-1][0], submitted, started, _now_ns()))
         except Exception as error:
             failure = error
 
@@ -71,7 +77,7 @@ def observation_writer(writer, batch: bool):
         pending.append(row)
         if len(pending) == BATCH_ROWS:
             try:
-                jobs.put_nowait(tuple(pending))
+                jobs.put_nowait((_now_ns() if batch_trace is not None else None, tuple(pending)))
             except Full as error:
                 raise RuntimeError("IMU CSV backlog reached its fixed capacity") from error
             pending.clear()
@@ -82,7 +88,7 @@ def observation_writer(writer, batch: bool):
         if failure is None:
             try:
                 if pending:
-                    jobs.put(tuple(pending), timeout=1)
+                    jobs.put((_now_ns() if batch_trace is not None else None, tuple(pending)), timeout=1)
                 jobs.put(None, timeout=1)
             except Full as error:
                 raise TimeoutError("IMU CSV writer could not accept final rows") from error
@@ -94,17 +100,25 @@ def observation_writer(writer, batch: bool):
 
 
 @contextmanager
-def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False):
-    with (target / "imu.csv").open("x", newline="") as stream:
+def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False, *, detailed_timing: bool = False):
+    with ExitStack() as stack:
+        stream = stack.enter_context((target / "imu.csv").open("x", newline=""))
+        batch_trace = None
+        if detailed_timing:
+            if not timing or not batch:
+                raise ValueError("Detailed IMU trace requires timing and batched recording")
+            batch_trace = csv.writer(stack.enter_context((target / "imu-writer.csv").open("x", newline="")))
+            batch_trace.writerow(("first_sample_id", "last_sample_id", "before_enqueue_ns",
+                                  "writer_start_ns", "writerows_done_ns"))
         writer = csv.writer(stream)
         columns = ("sample_id", "ready_ns", "read_start_ns", "read_complete_ns", "ax_raw", "ay_raw",
                    "az_raw", "temperature_raw", "gx_raw", "gy_raw", "gz_raw",
                    "gx_rad_s", "gy_rad_s", "gz_rad_s", "status")
-        writer.writerow(columns + (TIMING_FIELDS if timing else ()))
+        writer.writerow(columns + (TIMING_FIELDS if timing else ()) + (DETAILED_TIMING_FIELDS if detailed_timing else ()))
 
         if settings["driver"] != "mpu6050":
             raise ValueError("Live acquisition requires the selected MPU6050")
-        with observation_writer(writer, batch) as emit:
+        with observation_writer(writer, batch, batch_trace=batch_trace) as emit:
             def record(observation, status, details=()):
                 emit((observation.sample_id, observation.ready_observed_ns, observation.read_start_ns,
                       observation.read_complete_ns, *observation.raw_counts, *observation.omega_rad_s,
@@ -112,7 +126,7 @@ def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False):
 
             with Mpu6050Source(bus=int(settings["device"].rsplit("-", 1)[-1]),
                                address=int(settings["i2c_address"], 0), observe=record,
-                               timing=record if timing else None) as source:
+                               timing=record if timing else None, detailed_timing=detailed_timing) as source:
                 yield source
 
 

@@ -33,19 +33,20 @@ def health():
 
 
 class SimulatedRig:
-    def __init__(self, *, gap=False, gpu_error=False, overflow=False, wrong_crop=False):
+    def __init__(self, *, gap=False, gpu_error=False, overflow=False, wrong_crop=False, realtime=False):
         self.gap = gap
         self.gpu_error = gpu_error
         self.overflow = overflow
         self.wrong_crop = wrong_crop
         self.closed = set()
         self.gpu_ids = []
-        self.origin = boottime_ns()-3_000_000_000
+        self.origin = boottime_ns()+40_000_000 if realtime else boottime_ns()-3_000_000_000
+        self.clock_scale = 1e-9 if realtime else 2e-10
         self.epoch = monotonic()+.04
         self.overflow_seen = Event()
 
     def delay(self, ns: int) -> None:
-        if (remaining := self.epoch+ns*2e-10-monotonic()) > 0:
+        if (remaining := self.epoch+ns*self.clock_scale-monotonic()) > 0:
             sleep(remaining)
 
     @contextmanager
@@ -157,15 +158,19 @@ class SimulatedRig:
 
 
 class LiveRollTest(TestCase):
-    def run_simulation(self, target, scenario="stationary", **faults):
-        rig = SimulatedRig(**faults)
+    def run_simulation(self, target, scenario="stationary", *, diagnostic=None, imu_timing=False, **faults):
+        rig = SimulatedRig(realtime=diagnostic == "imu-only", **faults)
         with redirect_stdout(StringIO()), patch.object(roll, "SIZE", SIZE), patch.object(live, "startup_bias", return_value=BIAS), \
                 patch.dict(live.SCENARIOS, stationary=(32, "preflight", "")):
             fit = {"offset_ns": -1_000_000, "axis_in_imu": [0., 1., 0.],
                    "camera_signature": roll.stream_signature(0, CONFIG, str(CROP))}
             report = live.execute(target, scenario, fit, Path("synthetic-library"), health_read=health,
-                                  gpu_factory=rig.gpu, camera_factory=rig.camera, imu_factory=rig.imu)
-        self.assertEqual(rig.closed, {"camera", "imu", "gpu"})
+                                  gpu_factory=rig.gpu, camera_factory=rig.camera, imu_factory=rig.imu,
+                                  diagnostic=diagnostic, imu_timing=imu_timing)
+        expected = {"imu"} if diagnostic == "imu-only" else {"camera", "imu"}
+        if diagnostic not in ("imu-only", "camera-imu"):
+            expected.add("gpu")
+        self.assertEqual(rig.closed, expected)
         return rig, report
 
     def test_metadata_preflight_with_live_producers(self):
@@ -188,6 +193,34 @@ class LiveRollTest(TestCase):
             self.assertEqual(decisions[-1]["lookahead_sensor_span_ns"], "0")
             self.assertEqual(decisions[-1]["phase"], "tail")
             self.assertGreater(result["max_abs_applied_roll_deg"], 0)
+            self.assertEqual(result["timing_by_phase"]["stream"]["stabilized_frames"], 17)
+            self.assertEqual(result["timing_by_phase"]["tail"]["stabilized_frames"], 15)
+            self.assertIsNotNone(result["timing_by_phase"]["tail"]["timing"]["sensor_to_gpu_done_ns"]["max_ms"])
+            self.assertNotIn("max_ms", result["timing"]["sensor_to_gpu_done_ns"])
+
+    def test_matched_imu_only_and_camera_without_gpu_collect_no_gpu_frames(self):
+        for mode in ("imu-only", "camera-imu"):
+            with self.subTest(mode=mode), TemporaryDirectory() as directory:
+                target = Path(directory)
+                rig, result = self.run_simulation(target, diagnostic=mode, imu_timing=True)
+                self.assertEqual(result["acceptance"], "PASS", result)
+                self.assertEqual(rig.gpu_ids, [])
+                self.assertEqual(result["gpu_completed_frames"], 0)
+                self.assertGreater(result["imu_dispatch_trace"]["retained"], 0)
+                self.assertEqual(result["imu_dispatch_trace"]["evicted"], 0)
+                self.assertTrue((target / "imu-dispatch.csv").is_file())
+                if mode == "imu-only":
+                    self.assertIsNone(result["accounting"]["observation_window_ns"])
+                    self.assertAlmostEqual(np.diff(result["imu_observation_window_ns"])[0]/1e9, 32/30, places=6)
+                else:
+                    self.assertEqual(result["accounting"]["outcomes"]["bypassed"], 32)
+
+    def test_diagnostic_gpu_report_does_not_replace_stationary_gate(self):
+        with TemporaryDirectory() as directory:
+            _rig, result = self.run_simulation(Path(directory), diagnostic="camera-imu-gpu", gap=True)
+            self.assertEqual(result["acceptance"], "PASS", result)
+            self.assertIn("unstabilized camera outcomes", result["b04_2_gates_failed"])
+            self.assertGreater(result["accounting"]["outcomes"]["invalid"], 0)
 
     def test_gap_frames_invalid_and_regular_processing_recovers(self):
         with TemporaryDirectory() as directory:

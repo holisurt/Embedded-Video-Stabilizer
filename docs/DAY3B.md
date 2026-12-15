@@ -9,7 +9,7 @@ The accepted Phase 3A Prototype V1 checkpoint is `32e461dadf80f04113a6762410953a
 | D3B-B01 streaming | PASS on host. Bounded roll streaming, timestamp support, segment recovery and Phase 3A smoothing parity. |
 | D3B-B02 recorded replay | PASS on host. Sealed held-out recording, exact lineage, CPU trajectory and warp parity, and independent visual metrics. |
 | D3B-B03 native GPU replay | PASS on the Pi. Recorded-data parity and unpaced/recorded-timestamp-paced trials accepted. [Closeout](../reports/handoff/D3B-B03-CLOSE.md) |
-| D3B-B04 experimental live roll | Software ready after host regression. Operator preflight gates each short 540p30 run and the sustained experiment. [Live protocol](DAY3B_LIVE.md) |
+| D3B-B04 experimental live roll | B04.1 PASS. B04.2 FAIL on two unsupported frames. IMU timing comparison is software ready. B04.3 and B04.4 await a passing stationary retry. [Live protocol](DAY3B_LIVE.md) |
 | D3B-B05 HDMI | PLANNED. Processed diagnostic, stabilized and RAW/STABILIZED preview, operator controls, preview drops and independent physical display confirmation. |
 | D3B-B06 live recording | PLANNED. Hardware H.264 from the processed output, equal-crop paired evidence with common source IDs, timing, encoder cadence, memory and thermal accounting. |
 | D3B-B07 latency | PLANNED after the reference passes. Compare a separately labelled 5-frame lookahead at unchanged strength and crop against 15 frames. |

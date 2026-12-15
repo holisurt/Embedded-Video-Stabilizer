@@ -1,5 +1,7 @@
 # D3B-B04 experimental live roll protocol
 
+B04.1 passed. The first B04.2 run completed 238/240 GPU warps and failed the zero-invalid-frame gate. Follow the [IMU timing investigation](../reports/handoff/D3B-B04-IMU-DIAG.md) before a controlled stationary retry. B04.3 awaits review of a passing B04.2.
+
 Use the selected cardboard Prototype V1 with the mount unchanged and the fan off. The Phase 3A sealed fit is pinned by its manifest. It uses 960×540 at 30 FPS, 0° reported camera rotation, sensor mode 1920×1080 at 10 bit and scaler crop (688, 700, 1920, 1080). The provisional roll axis and effective offset come from that fit. The live run keeps −1,000,000 ns offset, 15 future frames, 0.85 strength, 1.15× crop, 24 streaming frames and 192 IMU poses. The full-calibration production guard remains active.
 
 ## Ownership and measurements

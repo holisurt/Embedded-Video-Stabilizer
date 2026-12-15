@@ -37,6 +37,9 @@ EXPERIMENT_IDS = {
     "live-stationary": "D3B-B04.2",
     "live-roll": "D3B-B04.3",
     "live-sustain": "D3B-B04.4",
+    "live-diag-imu-only": "D3B-B04-IMU-DIAG",
+    "live-diag-camera-imu": "D3B-B04-IMU-DIAG",
+    "live-diag-camera-imu-gpu": "D3B-B04-IMU-DIAG",
 }
 CAPTURE_PHASES = (
     "Keep the rig stationary for startup bias and the first 4 seconds of video. "

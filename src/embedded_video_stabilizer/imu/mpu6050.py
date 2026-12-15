@@ -21,6 +21,7 @@ POLL_WAIT_NS = 500_000
 TIMING_FIELDS = ("poll_count", "poll_wall_ns", "max_poll_wall_ns", "wake_excess_ns",
                  "previous_csv_wall_ns", "thread_cpu_ns", "scheduler_wait_ns", "publication_ns",
                  "publish_complete_ns", "first_poll_start_ns")
+DETAILED_TIMING_FIELDS = ("wait_count", "wait_requested_ns", "wait_wall_ns", "schedstat_read_wall_ns")
 
 
 def _now_ns() -> int:
@@ -58,6 +59,7 @@ class Mpu6050Source:
         self, *, bus: int = 1, address: int = 0x68, capacity: int = 1024,
         observe: Callable[[ImuObservation, str], None],
         timing: Callable[[ImuObservation, str, tuple], None] | None = None,
+        detailed_timing: bool = False,
     ) -> None:
         if capacity < 1:
             raise ValueError("IMU queue capacity must be positive")
@@ -66,6 +68,7 @@ class Mpu6050Source:
         self.pending: Queue[ImuObservation] = Queue(maxsize=capacity)
         self.observe = observe
         self.timing = timing
+        self.detailed_timing = detailed_timing
         self.stop = Event()
         self.captured = 0
         self.dropped = 0
@@ -101,9 +104,15 @@ class Mpu6050Source:
                         except OSError:
                             pass
                     def sched_wait():
-                        return int(pread(sched.fileno(), 256, 0).split()[1]) if sched else None
+                        if sched is not None:
+                            try:
+                                return int(pread(sched.fileno(), 256, 0).split()[1])
+                            except (OSError, IndexError, ValueError):
+                                return None
+                        return None
 
                     counts = poll_total = poll_peak = wake_peak = csv_ns = first_poll = 0
+                    wait_count = wait_wall = 0
                     last_cpu = thread_time_ns() if timing else 0
                     last_sched = sched_wait() if timing else None
                     while not self.stop.is_set():
@@ -123,7 +132,11 @@ class Mpu6050Source:
                             sleep_start = _now_ns() if timing else 0
                             self.stop.wait(POLL_WAIT_NS / 1e9)
                             if timing:
-                                wake_peak = max(wake_peak, _now_ns() - sleep_start - POLL_WAIT_NS)
+                                elapsed = _now_ns() - sleep_start
+                                wake_peak = max(wake_peak, elapsed - POLL_WAIT_NS)
+                                if self.detailed_timing:
+                                    wait_count += 1
+                                    wait_wall += elapsed
                             continue
                         ready = observed
                         last_ready = ready
@@ -143,14 +156,20 @@ class Mpu6050Source:
                             status = "drop_newest"
                         if timing:
                             published = _now_ns()
-                            cpu, wait = thread_time_ns(), sched_wait()
+                            cpu = thread_time_ns()
+                            sched_start = _now_ns() if self.detailed_timing else 0
+                            wait = sched_wait()
+                            sched_wall = _now_ns()-sched_start if self.detailed_timing and sched is not None else None
                             sched_delta = wait - last_sched if wait is not None and last_sched is not None else None
                             start_log = _now_ns()
-                            timing(sample, status, (counts, poll_total, poll_peak, wake_peak, csv_ns,
-                                                   cpu-last_cpu, sched_delta, published-publish_start, published,
-                                                   first_poll))
+                            details = (counts, poll_total, poll_peak, wake_peak, csv_ns, cpu-last_cpu, sched_delta,
+                                       published-publish_start, published, first_poll)
+                            if self.detailed_timing:
+                                details += (wait_count, wait_count*POLL_WAIT_NS, wait_wall, sched_wall)
+                            timing(sample, status, details)
                             csv_ns = _now_ns() - start_log
                             counts = poll_total = poll_peak = wake_peak = 0
+                            wait_count = wait_wall = 0
                             last_cpu, last_sched = cpu, wait
                         else:
                             self.observe(sample, status)

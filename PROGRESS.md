@@ -88,3 +88,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - D3B-B03 PASS on Pi at `34d6fd8`. Verified all 18 transferred files across three sealed runs. V3D parity retained 600/600 frames, 100% mask agreement and 8/8 synthetic cases. Steady processing was 39.0991 FPS unpaced and 30.0069 FPS paced. [Closeout](reports/handoff/D3B-B03-CLOSE.md)
 - D3B-B04 software ready. Headless experimental live roll pins the accepted fit, checks the negotiated camera signature, validates fresh stationary bias and records independent acquisition and GPU outcomes. Host regression passed 52 unit, 26 integration, 3 native and SystemC checks. The accepted Phase 3A data retained exact CPU replay parity after the change.
 - Pi live behavior remains UNVERIFIED. B04.1 is the next operator experiment. Headless stationary, motion and sustained experiments each await review of their predecessor. Processed HDMI, H.264 and independent live quality remain PLANNED. [Handoff](reports/handoff/D3B-B04.md)
+
+## D3B-B04.2 IMU timing investigation
+
+- B04.1 PASS on Pi. B04.2 FAIL on the zero-invalid-frame gate at `7779c69`, with 238/240 GPU completions, zero drops and 29.77777 steady GPU FPS. Both original manifests and the operator archive match. Active gaps affected source frames 61 and 67. The two long post-read spans at 875 and 900 had no overlapping logged warp call.
+- Host audit separates 13 whole-CSV gaps, four active-window gaps and 12 gaps in the received pose stream. The 223 streaming frames had sensor-to-GPU completion P99 556.109 ms. The 15 shutdown frames had P99 941.810 ms. Operator comparison is ready with opt-in detailed timing and matched 8-second controls.
+- Host regression PASS with 55 unit tests, 28 integration tests, three native CTests and SystemC. Phase 3A CPU parity remains exact. B04.3 is BLOCKED pending diagnostic review and a passing controlled B04.2 retry. [Investigation and operator commands](reports/handoff/D3B-B04-IMU-DIAG.md)

@@ -1,9 +1,9 @@
 """Operator-only Experimental Live Roll on the accepted Prototype V1 profile."""
 
 import argparse
-from collections import Counter
+from collections import Counter, deque
 from collections.abc import Callable
-from contextlib import ExitStack
+from contextlib import nullcontext
 import csv
 from dataclasses import dataclass
 from math import atan2, degrees, isfinite
@@ -20,8 +20,8 @@ from numpy.typing import NDArray
 from embedded_video_stabilizer import day3, day3b, temporary_rig as roll
 from embedded_video_stabilizer.capture import CameraFrame, CameraSource, boottime_ns
 from embedded_video_stabilizer.gpu import NativeWarp
-from embedded_video_stabilizer.imu.live_capture import logged_imu, observation_writer, startup_bias
-from embedded_video_stabilizer.imu.mpu6050 import Mpu6050Source
+from embedded_video_stabilizer.imu.live_capture import gc_trace, logged_imu, observation_writer, startup_bias
+from embedded_video_stabilizer.imu.mpu6050 import ImuObservation, Mpu6050Source
 from embedded_video_stabilizer.live import summarize_imu_csv
 from embedded_video_stabilizer.recording import read_json, rows, write_json
 from embedded_video_stabilizer.roll_stream import RollDecision, RollFrame, RollStream
@@ -33,6 +33,8 @@ CAPTURE_QUEUE = 6
 FRAME_CAPACITY = 24
 IMU_POSE_CAPACITY = 192
 TEMP_LIMIT_C = 70
+DIAGNOSTIC_MODES = ("imu-only", "camera-imu", "camera-imu-gpu")
+DISPATCH_TRACE_CAPACITY = 4096
 SCENARIOS = {
     "preflight": (15, None, "Hold stationary throughout startup bias and the 15-frame metadata probe."),
     "stationary": (8*roll.FPS, "preflight", "Hold stationary throughout startup bias and the 8-second GPU run."),
@@ -144,7 +146,7 @@ class ProcessedRollFrame:
 
 
 class LiveRollSink:
-    def __init__(self, writer, gpu: NativeWarp, output: Callable[[ProcessedRollFrame], None] | None = None,
+    def __init__(self, writer, gpu: NativeWarp | None, output: Callable[[ProcessedRollFrame], None] | None = None,
                  stop: Event | None = None) -> None:
         self.writer = writer
         self.gpu = gpu
@@ -157,6 +159,9 @@ class LiveRollSink:
         phase = "tail" if self.tail else "stream"
         if decision.status != "stabilized":
             record_unprocessed(self.writer, frame.frame_id, decision.status, decision.reason, phase)
+            return
+        if self.gpu is None:
+            record_unprocessed(self.writer, frame.frame_id, "bypassed", "diagnostic_gpu_disabled", phase)
             return
         if self.stop is not None and self.stop.is_set():
             raise RuntimeError("Pi health stop before GPU submission")
@@ -184,7 +189,8 @@ class LiveRollSink:
             self.output(ProcessedRollFrame(frame, output, done))
 
 
-def ingest_imu(stream: RollStream, imu: Mpu6050Source, *, wait_s: float = 0) -> None:
+def ingest_imu(stream: RollStream | None, imu: Mpu6050Source, *, wait_s: float = 0,
+               dispatch: Callable[[ImuObservation, int], None] | None = None) -> None:
     for index in range(32):
         try:
             sample = imu.pending.get(timeout=wait_s) if index == 0 and wait_s else imu.pending.get_nowait()
@@ -192,8 +198,11 @@ def ingest_imu(stream: RollStream, imu: Mpu6050Source, *, wait_s: float = 0) -> 
             return
         if not sample.ready_observed_ns <= sample.read_start_ns <= sample.read_complete_ns:
             raise ValueError("Invalid MPU6050 readiness and burst timing")
-        clipped = any(value in (-32768, 32767) for value in sample.raw_counts[4:])
-        stream.push_imu(sample.sample_id, sample.ready_observed_ns, sample.omega_rad_s, valid=not clipped)
+        if dispatch is not None:
+            dispatch(sample, boottime_ns())
+        if stream is not None:
+            clipped = any(value in (-32768, 32767) for value in sample.raw_counts[4:])
+            stream.push_imu(sample.sample_id, sample.ready_observed_ns, sample.omega_rad_s, valid=not clipped)
 
 
 def verify_camera(configuration: dict, frame: CameraFrame, signature: dict) -> None:
@@ -204,15 +213,16 @@ def verify_camera(configuration: dict, frame: CameraFrame, signature: dict) -> N
 
 
 def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | None, signature: dict,
-                 check_health: Callable[[], None], decision_writer) -> None:
+                 check_health: Callable[[], None], decision_writer,
+                 dispatch: Callable[[ImuObservation, int], None] | None = None) -> None:
     """Drive both source queues from the EGL owner. Producers never wait on GPU calls."""
     deadline = monotonic()+3
     while True:
         check_health()
         if camera.error is not None or imu.error is not None:
             raise RuntimeError("Live sensor acquisition failed") from (camera.error or imu.error)
-        if stream is not None:
-            ingest_imu(stream, imu)
+        if stream is not None or dispatch is not None:
+            ingest_imu(stream, imu, dispatch=dispatch)
         else:
             imu.drain_pending()
         if camera.finished.is_set() and camera.pending.empty():
@@ -235,7 +245,7 @@ def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | 
             check_health()
             if imu.error is not None:
                 raise RuntimeError("Live IMU tail acquisition failed") from imu.error
-            ingest_imu(stream, imu, wait_s=.01)
+            ingest_imu(stream, imu, wait_s=.01, dispatch=dispatch)
 
 
 def reconcile(target: Path, expected: int, *, aborted: bool) -> tuple[dict, list[dict]]:
@@ -282,23 +292,43 @@ def reconcile(target: Path, expected: int, *, aborted: bool) -> tuple[dict, list
 
 def execute(target: Path, scenario: str, fit: dict, library: Path, *,
             health_read: Callable[[], dict] = pi_health, gpu_factory=NativeWarp, camera_factory=CameraSource,
-            imu_factory=logged_imu, processed_output: Callable[[ProcessedRollFrame], None] | None = None) -> dict:
-    scenario_frames = SCENARIOS[scenario][0]
+            imu_factory=logged_imu, processed_output: Callable[[ProcessedRollFrame], None] | None = None,
+            diagnostic: str | None = None, imu_timing: bool = False) -> dict:
+    if diagnostic is not None and (scenario != "stationary" or diagnostic not in DIAGNOSTIC_MODES):
+        raise ValueError("IMU diagnostics use the matched stationary workload")
+    imu_only = diagnostic == "imu-only"
+    scenario_frames = 0 if imu_only else SCENARIOS[scenario][0]
     signature = fit["camera_signature"]
     config = roll.roll_config()
     monitor = ThermalMonitor(target / "thermal.csv", health_read)
     failure, status = None, "PASS"
     camera = imu = stream = bias = gpu_info = None
     started, cpu_started = monotonic(), cpu_seconds()
+    boundaries = {}
+    diagnostic_window = None
+    dispatch_entries = deque(maxlen=DISPATCH_TRACE_CAPACITY)
+    dispatch_count = 0
+
+    def record_dispatch(sample: ImuObservation, dequeued_ns: int) -> None:
+        nonlocal dispatch_count
+        dispatch_count += 1
+        dispatch_entries.append((sample.sample_id, sample.read_complete_ns, dequeued_ns))
+
+    dispatch = record_dispatch if imu_timing else None
     try:
+        backend = nullcontext(None) if diagnostic in ("imu-only", "camera-imu") else gpu_factory(
+            library, roll.SIZE, require_v3d=True,
+        )
         with (target / "camera.csv").open("x", newline="") as cf, (target / "decisions.csv").open("x", newline="") as df:
             camera_writer = csv.writer(cf)
             camera_writer.writerow(("frame_id", "sequence", "sensor_ns", "observed_ns", "exposure_us", "scaler_crop",
                                     "copy_ns", "status", "cue"))
             decision_writer = csv.writer(df)
             decision_writer.writerow(("frame_id", "status", "reason", "phase", *DECISION_EXTRA))
-            with monitor, gpu_factory(library, roll.SIZE, require_v3d=True) as gpu, observation_writer(camera_writer, True) as emit:
-                gpu_info = {"renderer": gpu.renderer, "graphics": gpu.graphics_info}
+            with monitor, backend as gpu, gc_trace(target / "gc.csv", imu_timing), \
+                    observation_writer(camera_writer, True) as emit:
+                if gpu is not None:
+                    gpu_info = {"renderer": gpu.renderer, "graphics": gpu.graphics_info}
                 verified = Event()
                 sink = LiveRollSink(decision_writer, gpu, output=processed_output, stop=monitor.stop)
                 cues = {3*roll.FPS: "BEGIN_GENTLE_ROLL", 9*roll.FPS: "STOP_MOTION"} if scenario == "roll" else {}
@@ -312,34 +342,54 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                     if cue:
                         print(f"CUE {cue}", flush=True)
 
-                with imu_factory(target, config["imu"], timing=False, batch=True) as imu:
+                with imu_factory(target, config["imu"], timing=imu_timing, batch=True, detailed_timing=imu_timing) as imu:
+                    boundaries["imu_enter_return_ns"] = boottime_ns()
                     print("CUE BIAS_STATIONARY", flush=True)
                     bias = startup_bias(imu, monitor.stop, f"Prototype V1 live {scenario}")
                     monitor.check()
                     if bias is None or imu.dropped:
                         raise RuntimeError("Fresh stationary bias was interrupted or lost IMU observations")
+                    boundaries["stationary_bias_pass_ns"] = boottime_ns()
                     write_json(target / "bias.json", bias)
-                    if scenario != "preflight":
+                    if scenario != "preflight" and not imu_only:
                         stream = RollStream(roll.SIZE, fit["axis_in_imu"], bias["gyro_bias_rad_s"], fit["offset_ns"], sink,
                                             lookahead=roll.LOOKAHEAD_FRAMES, strength=roll.SMOOTHING_STRENGTH,
                                             zoom=roll.CROP_ZOOM, frame_capacity=FRAME_CAPACITY, imu_capacity=IMU_POSE_CAPACITY)
                     print("CUE START_STATIONARY", flush=True)
-                    with camera_factory(roll.SIZE, fps=roll.FPS, capacity=CAPTURE_QUEUE, rotate_180=False, observe=record,
-                                        limit_frames=scenario_frames, verify_transform=True) as camera:
-                        actual = roll.stream_signature(camera.configuration["rotation_deg"], camera.configuration,
-                                                       signature["scaler_crop"])
-                        write_json(target / "camera-configuration.json", camera.configuration)
-                        if actual != signature:
-                            raise ValueError(f"Negotiated live camera profile differs from the accepted fit: {actual}")
-                        verified.set()
-                        drive_camera(camera, imu, stream, signature, monitor.check, decision_writer)
+                    boundaries["workload_enter_ns"] = boottime_ns()
+                    if imu_only:
+                        start_ns = boottime_ns()
+                        end_ns = start_ns + SCENARIOS[scenario][0]*1_000_000_000//roll.FPS
+                        diagnostic_window = (start_ns, end_ns)
+                        while (remaining_ns := end_ns-boottime_ns()) > 0:
+                            monitor.check()
+                            if imu.error is not None:
+                                raise RuntimeError("IMU-only diagnostic acquisition failed") from imu.error
+                            ingest_imu(None, imu, wait_s=min(.005, remaining_ns/1e9), dispatch=dispatch)
+                    else:
+                        with camera_factory(roll.SIZE, fps=roll.FPS, capacity=CAPTURE_QUEUE, rotate_180=False, observe=record,
+                                            limit_frames=scenario_frames, verify_transform=True) as camera:
+                            boundaries["camera_enter_return_ns"] = boottime_ns()
+                            actual = roll.stream_signature(camera.configuration["rotation_deg"], camera.configuration,
+                                                           signature["scaler_crop"])
+                            write_json(target / "camera-configuration.json", camera.configuration)
+                            if actual != signature:
+                                raise ValueError(f"Negotiated live camera profile differs from the accepted fit: {actual}")
+                            verified.set()
+                            drive_camera(camera, imu, stream, signature, monitor.check, decision_writer, dispatch)
+                            boundaries["camera_close_enter_ns"] = boottime_ns()
+                        boundaries["camera_close_return_ns"] = boottime_ns()
                     print("CUE CAPTURE_FINISHED", flush=True)
-                if imu.error is not None or camera.error is not None:
+                    boundaries["imu_close_enter_ns"] = boottime_ns()
+                boundaries["imu_and_writer_close_return_ns"] = boottime_ns()
+                if imu.error is not None or (camera is not None and camera.error is not None):
                     raise RuntimeError("Live sensor failed during shutdown") from (imu.error or camera.error)
                 monitor.check()
                 if stream is not None:
                     sink.tail = True
+                    boundaries["tail_drain_enter_ns"] = boottime_ns()
                     stream.finish()
+                    boundaries["tail_drain_return_ns"] = boottime_ns()
             monitor.check()
     except (day3.Blocked, FileNotFoundError, ModuleNotFoundError, PermissionError) as error:
         failure, status = day3.error_description(error), "BLOCKED"
@@ -353,6 +403,7 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         pose_stream["pose_decisions"] = pose_stream.pop("frame_outcomes")
     result = {
         "label": LABEL, "acceptance": status, "failure": failure, "scenario": scenario, "fresh_bias": bias,
+        "diagnostic": diagnostic, "imu_detailed_timing": imu_timing, "lifecycle_boottime_ns": boundaries,
         "gpu": gpu_info, "health": monitor.summary(), "capture_queue_capacity": CAPTURE_QUEUE,
         "capture_queue_peak": camera.peak if camera is not None else 0,
         "imu_queue_peak": imu.peak if imu is not None else 0,
@@ -361,25 +412,61 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         "session_wall_s": elapsed, "mean_cpu_pct_one_core": 100*(cpu_seconds()-cpu_started)/max(elapsed, 1e-9),
         "peak_process_rss_kib": getrusage(RUSAGE_SELF).ru_maxrss,
     }
+    if imu_timing:
+        settings = Path("/proc/sys/kernel/sched_schedstats")
+        try:
+            result["kernel_sched_schedstats"] = settings.read_text().strip()
+        except OSError:
+            result["kernel_sched_schedstats"] = None
+        with (target / "imu-dispatch.csv").open("x", newline="") as handle:
+            writer = csv.writer(handle)
+            writer.writerow(("sample_id", "read_complete_ns", "consumer_dequeued_ns"))
+            writer.writerows(dispatch_entries)
+        result["imu_dispatch_trace"] = {"retained": len(dispatch_entries), "evicted": dispatch_count-len(dispatch_entries)}
     if (target / "camera.csv").is_file() and (target / "decisions.csv").is_file():
         accounting, decisions = reconcile(target, scenario_frames, aborted=failure is not None)
         if camera is not None:
             accounting["complete_accounting"] &= accounting["observed"] == camera.captured
-        result.update(accounting=accounting, **measure(target, decisions, accounting, fit, bias, imu))
+        result.update(accounting=accounting, **measure(target, decisions, accounting, fit, bias, imu, diagnostic_window))
         if failure is None:
-            result["failed_gates"] = gates(result)
+            result["failed_gates"] = gates(result) if diagnostic is None else diagnostic_gates(result)
+            if diagnostic == "camera-imu-gpu":
+                result["b04_2_gates_failed"] = gates(result)
             if result["failed_gates"]:
                 result["acceptance"] = "FAIL"
     write_json(target / "metrics.json", result)
     return result
 
 
-def measure(target: Path, decisions: list[dict], accounting: dict, fit: dict, bias: dict | None, imu) -> dict:
+def phase_latency(decisions: list[dict], final_camera_callback_ns: int | None) -> dict:
+    """Preserve aggregate timing separately. Use only completed GPU frames per phase."""
+    result = {}
+    for phase in ("stream", "tail"):
+        completed = [d for d in decisions if d["status"] == "stabilized" and d["phase"] == phase]
+        timing = {}
+        for name in DURATION_COLUMNS:
+            values = [int(row[name]) for row in completed]
+            if values:
+                timing[name] = percentiles_ns(values) | {"max_ms": max(values)/1e6}
+        result[phase] = {
+            "stabilized_frames": len(completed), "timing": timing,
+            "gpu_window_ns": [int(completed[0]["gpu_start_ns"]), int(completed[-1]["gpu_done_ns"])] if completed else None,
+        }
+    tail_window = result["tail"]["gpu_window_ns"]
+    result["final_camera_callback_to_first_tail_gpu_start_ns"] = (
+        tail_window[0]-final_camera_callback_ns if tail_window is not None and final_camera_callback_ns is not None else None
+    )
+    return result
+
+
+def measure(target: Path, decisions: list[dict], accounting: dict, fit: dict, bias: dict | None, imu,
+            imu_only_window: tuple[int, int] | None = None) -> dict:
     stabilized = [row for row in decisions if row["status"] == "stabilized"]
     timing = {name: percentiles_ns(int(row[name]) for row in stabilized) for name in DURATION_COLUMNS}
     steady = [int(row["gpu_done_ns"]) for row in stabilized if row["phase"] == "stream"]
     fps = (len(steady)-1)*1e9/(steady[-1]-steady[0]) if len(steady) > 1 and steady[-1] > steady[0] else None
-    window = accounting["observation_window_ns"]
+    camera_window = accounting["observation_window_ns"]
+    window = imu_only_window or camera_window
     imu_metrics = None
     peak_roll = 0.
     if imu is not None and window is not None:
@@ -397,6 +484,8 @@ def measure(target: Path, decisions: list[dict], accounting: dict, fit: dict, bi
                     rates = np.array([float(sample[f"g{a}_rad_s"]) for a in "xyz"])
                     peak_roll = max(peak_roll, abs(degrees(float((rates-bias_rad_s) @ axis))))
     return {"imu": imu_metrics, "timing": timing, "steady_processing_fps": fps,
+            "imu_observation_window_ns": window,
+            "timing_by_phase": phase_latency(decisions, camera_window[-1] if camera_window is not None else None),
             "gpu_completed_frames": len(stabilized),
             "max_invalid_fraction": max((float(row["invalid_fraction"]) for row in stabilized), default=None),
             "max_abs_applied_roll_deg": max((abs(float(row["correction_deg"])) for row in stabilized), default=None),
@@ -437,6 +526,25 @@ def gates(result: dict) -> list[str]:
     return failed
 
 
+def diagnostic_gates(result: dict) -> list[str]:
+    accounting, imu = result["accounting"], result["imu"]
+    failed = []
+    if (not imu or not imu["reconciled"] or imu["active_queue_drops"] or imu["non_monotonic"]
+            or not imu["fps_or_hz"]):
+        failed.append("missing or inconsistent diagnostic IMU data")
+    if not accounting["complete_accounting"] or accounting["observed"] != accounting["expected"]:
+        failed.append("incomplete diagnostic camera accounting")
+    camera = accounting["camera"]
+    if accounting["expected"] and (accounting["outcomes"]["dropped"] or accounting["sequence_missing"]
+                                    or (camera["fps_or_hz"] or 0) < 29.7 or camera["gaps_over_limit"]):
+        failed.append("diagnostic camera cadence or frame loss")
+    if result["diagnostic"] == "camera-imu-gpu" and not result["gpu_completed_frames"]:
+        failed.append("diagnostic GPU arm executed no warp")
+    if result.get("imu_dispatch_trace", {}).get("evicted", 0):
+        failed.append("bounded IMU dispatch trace overflowed")
+    return failed
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scenario", choices=SCENARIOS)
@@ -444,9 +552,13 @@ def main() -> int:
     parser.add_argument("output", type=Path)
     parser.add_argument("--library", type=Path, required=True)
     parser.add_argument("--prior", type=Path, help="sealed PASS output of the preceding B04 scenario")
+    parser.add_argument("--diagnostic", choices=DIAGNOSTIC_MODES, help="run an 8-second stationary comparison arm")
+    parser.add_argument("--imu-timing", action="store_true", help="record bounded detailed IMU timing for the stationary run")
     for name in ("calibration", "fit", "evaluation", "reference"):
         parser.add_argument(f"--{name}", required=True)
     args = parser.parse_args()
+    if args.scenario != "stationary" and (args.diagnostic or args.imu_timing):
+        parser.error("The timing investigation uses the 8-second stationary workload")
     try:
         model = day3.require_pi()
         if not args.library.is_file():
@@ -469,17 +581,20 @@ def main() -> int:
             prior = read_json(args.prior / "experiment.json")["inputs"]
             if prior["fit_manifest_sha256"] != FIT_MANIFEST or prior["library_sha256"] != library_hash:
                 raise day3.Blocked("The preceding experiment used a different fit or native build")
-        day3.require_ready(f"{LABEL} on 960x540 at 30 FPS, {args.scenario}.",
-                           f"About 2 seconds of startup bias plus {frames/roll.FPS:g} seconds of camera sampling.", phases)
+        command = f"live-diag-{args.diagnostic}" if args.diagnostic else f"live-{args.scenario}"
+        readiness = f"IMU timing diagnostic {args.diagnostic}" if args.diagnostic else f"{LABEL}, {args.scenario}"
+        day3.require_ready(readiness, f"About 2 seconds of startup bias plus {frames/roll.FPS:g} seconds of sampling.", phases)
         status = day3.run_experiment(
-            args.output, f"live-{args.scenario}",
-            lambda target: execute(target, args.scenario, evidence.fit, args.library),
+            args.output, command,
+            lambda target: execute(target, args.scenario, evidence.fit, args.library, diagnostic=args.diagnostic,
+                                   imu_timing=args.imu_timing),
             inputs={"device_model": model, "label": LABEL, "fit_manifest_sha256": FIT_MANIFEST,
                     "input_manifests": evidence.manifests, "library_sha256": library_hash,
                     "prior_manifest_sha256": previous_hash, "camera_signature": evidence.fit["camera_signature"],
                     "axis_in_imu": evidence.fit["axis_in_imu"], "offset_ns": evidence.fit["offset_ns"],
                     "lookahead": roll.LOOKAHEAD_FRAMES, "strength": roll.SMOOTHING_STRENGTH, "zoom": roll.CROP_ZOOM,
-                    "clock": "CLOCK_BOOTTIME", "fan_off_operator_confirmed": True},
+                    "clock": "CLOCK_BOOTTIME", "fan_off_operator_confirmed": True,
+                    "diagnostic": args.diagnostic, "imu_detailed_timing": args.imu_timing},
         )
     except (day3.Blocked, FileNotFoundError, PermissionError) as error:
         print(f"BLOCKED {error}", flush=True)

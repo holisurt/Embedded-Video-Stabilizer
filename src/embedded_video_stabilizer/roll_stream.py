@@ -81,6 +81,7 @@ class RollStream:
         self.peak_frames = self.peak_imu = self.peak_waiting = self.peak_associated = 0
         self._segment = -1
         self._active_segment: int | None = None
+        self._first_imu_id: int | None = None
         self._last_imu_id = -1
         self._last_rate_rad_s = 0.0
         self._last_frame_id = -1
@@ -98,6 +99,8 @@ class RollStream:
         if rate.shape != (3,) or not np.isfinite(rate).all():
             raise ValueError("Expected three finite gyro rates in rad/s")
         missing = sample_id - self._last_imu_id - 1 if previous is not None else 0
+        if self._first_imu_id is None:
+            self._first_imu_id = sample_id
         self.imu_missing_ids += missing
         self.imu_timing_gaps += dt_ns >= IMU_GAP_NS
         self.imu_invalid += not valid
@@ -146,6 +149,7 @@ class RollStream:
             "frames_received": self.frames_received, "frame_outcomes": dict(self.counts),
             "outcome_reasons": dict(self.reasons), "source_frame_id_holes": self.source_frame_id_holes,
             "imu_received": self.imu_received, "imu_intervals_at_or_above_10ms": self.imu_timing_gaps,
+            "imu_source_id_range": [self._first_imu_id, self._last_imu_id] if self._first_imu_id is not None else None,
             "imu_missing_source_ids": self.imu_missing_ids, "imu_invalid_observations": self.imu_invalid,
             "imu_segments": self._segment+1, "peak_retained_frames": self.peak_frames,
             "peak_waiting_for_imu_frames": self.peak_waiting, "peak_smoothing_frames": self.peak_associated,

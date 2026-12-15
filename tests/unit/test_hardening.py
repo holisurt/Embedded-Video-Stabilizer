@@ -235,6 +235,19 @@ class RuntimeHardeningTest(TestCase):
             with observation_writer(writer, True) as enqueue:
                 enqueue((0,))
 
+    def test_imu_writer_trace_preserves_batch_id_range_and_clock_order(self):
+        from embedded_video_stabilizer.imu.live_capture import observation_writer
+        from unittest.mock import Mock
+
+        data, trace = Mock(), Mock()
+        with patch("embedded_video_stabilizer.imu.live_capture.BATCH_ROWS", 2), \
+                observation_writer(data, True, batch_trace=trace) as enqueue:
+            for sample_id in (5, 6, 7):
+                enqueue((sample_id,))
+        trace_rows = [call.args[0] for call in trace.writerow.call_args_list]
+        self.assertEqual([row[:2] for row in trace_rows], [(5, 6), (7, 7)])
+        self.assertTrue(all(before <= start <= end for _, _, before, start, end in trace_rows))
+
     def test_batched_csv_isolates_stalled_writer_and_fails_on_full_backlog(self):
         from threading import Event
         from unittest.mock import Mock
