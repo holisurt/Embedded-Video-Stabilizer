@@ -26,4 +26,11 @@ python3 -m embedded_video_stabilizer.temporary_rig evaluate outputs/roll-eval ou
 python3 -m embedded_video_stabilizer.temporary_rig play outputs/roll-result --device-index 1
 ```
 
-Status is IN_PROGRESS pending the operator-coordinated recordings and display check.
+## Acquisition evidence
+
+- Pi preflight PASS at 960×540 with the requested 180° transform, 15 camera frames and MPU6050 WHO_AM_I `0x68`. The operator confirmed the mount is firm and the 180° orientation. The 540p hardware encoder marker passed on the deployed experiment.
+- Host smoke passed 43 unit and 12 integration tests plus SystemC. The Pi passed the same Python suites and the native contract. The tests include a synthetic signed 37 ms offset recovery and a same-crop stabilization run.
+- Calibration takes `roll-cal-01` and `roll-cal-02` completed at 600 frames each. Camera cadence was 30.0059 and 30.0059 FPS from sensor timestamps, with 3993 and 3992 IMU observations inside the corresponding frame windows. Both windows had zero IMU intervals at or above 10 ms. Both takes were rejected for insufficient motion. Tracked image angle range over each clip was 0.066° and 0.078°, respectively, with 599 tracked pairs per clip. Peak projected gyro rates were approximately 3.7 and 1.75°/s. The preserved recordings do not satisfy the 4°/s excitation gate. Neither produced a provisional fit.
+- Both HDMI connectors reported `disconnected` through DRM during preflight and after the second take. Prior direct-preview visual confirmation remains an operator observation. Comparison playback is pending a valid evaluation and display check.
+
+Status is BLOCKED pending operator confirmation of direct cues and a take with observable roll motion. The separate evaluation, HDMI comparison and conditional preview proposal await that result.
