@@ -71,3 +71,8 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 - PASS for 540p30 preflight, host and Pi regression, and two complete 600-frame acquisition trials on the experimental branch. The operator confirmed the temporary mount and 180° orientation. The IMU windows contained no intervals at or above 10 ms.
 - BLOCKED for the provisional fit. Both complete recordings showed insufficient image rotation and gyro excitation. Two direct-cue startup windows were rejected by the stationary bias gate before camera recording. The independent evaluation and HDMI comparison are pending. [Temporary-rig handoff](reports/handoff/TEMP-RIG-001.md)
+
+## D3-ROLL-001 · Prototype V1 operator toolkit
+
+- PASS on host. The Day 3 CLI adds operator-gated preflight, stationary gyro checks, orientation proof, roll capture, fit and independent offline evaluation. Host regression passed 43 unit, 17 integration and 3 native tests, plus SystemC. Synthetic data recovered both offset signs and produced same-crop comparison video with unchanged source footage.
+- UNVERIFIED on Prototype V1. Pi deployment, physical preflight, final orientation, calibration and real quality await the operator. The next reviewed experiment is D3-PREFLIGHT-001. [Handoff](reports/handoff/D3-ROLL-001.md) · [Commands and gates](docs/DAY3_ROLL.md)

@@ -44,3 +44,7 @@ The private repository is `holisurt/Embedded-Video-Stabilizer` with remote `orig
 ## Day 2 pre-rig boundary
 
 The operator approved Python, C++17 and GLSL, with SystemC for modeling. The implemented pre-rig modes cover matched synthetic replay, live acquisition bypass and a labeled live diagnostic warp. The 360p30, 540p30 and 720p30 profiles use provisional bitrates of 1, 2 and 4 Mbps. The calibrated live mode remains blocked pending a rigid assembly and measured calibration. Pi V3D equivalence, concurrent capture and processed-frame H.264 have passed. The 720p30 headless path held 3600 frames for its 120-second diagnostic; the independent physical quality and HDMI paths remain outside those results. [Runtime and deployment](docs/DAY2_RUNTIME.md)
+
+## Day 3 operator workflow
+
+The operator selected cardboard Prototype V1 for the final academic prototype, reported the fan off and repositioned the camera. The current image rotation and all rig-specific calibration are UNVERIFIED. The Technical Lead supervises physical experiments and accepts results. The operator runs each device experiment. Codex prepares the software, host regression and offline evidence. [Day 3 roll protocol](docs/DAY3_ROLL.md)

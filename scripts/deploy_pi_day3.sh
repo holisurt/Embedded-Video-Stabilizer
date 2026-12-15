@@ -1,0 +1,49 @@
+#!/usr/bin/env bash
+# Transfer a reviewed Day 3 commit to a fresh project directory on the confirmed Pi.
+set -euo pipefail
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+cd -- "$root"
+
+if [[ $# -lt 1 || $# -gt 2 || ! "$1" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ ]]; then
+    printf 'BLOCKED Usage: %s user@confirmed-host [full-commit-sha]\n' "$0" >&2
+    exit 2
+fi
+endpoint=$1
+revision=${2:-HEAD}
+if [[ "$revision" != HEAD && ! "$revision" =~ ^[0-9a-f]{40}$ ]]; then
+    printf 'BLOCKED Supply a full commit SHA or omit it to use HEAD.\n' >&2
+    exit 2
+fi
+revision=$(git rev-parse --verify "$revision^{commit}")
+if ! git cat-file -e "$revision:src/embedded_video_stabilizer/day3.py"; then
+    printf 'BLOCKED Selected commit does not contain the Day 3 toolkit.\n' >&2
+    exit 2
+fi
+
+connector=(ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6 "$endpoint")
+remote=$("${connector[@]}" '
+    set -eu
+    model=$(tr -d "\000" < /proc/device-tree/model)
+    case "$model" in
+        "Raspberry Pi 4 Model B"*) ;;
+        *) printf "BLOCKED Unexpected device: %s\n" "$model" >&2; exit 2 ;;
+    esac
+    test "$(uname -m)" = aarch64
+    python3 -c "import sys; sys.exit(sys.version_info < (3, 11))"
+    base="$HOME/project16-day3"
+    mkdir -p "$base"
+    mktemp -d "$base/run.XXXXXXXX"
+')
+if [[ ! "$remote" =~ ^/[a-zA-Z0-9_./-]+/project16-day3/run\.[a-zA-Z0-9]+$ ]]; then
+    printf 'BLOCKED Unexpected deployment directory.\n' >&2
+    exit 2
+fi
+
+git archive --format=tar "$revision" src configs outputs/.gitkeep | "${connector[@]}" "
+    set -eu
+    cd '$remote'
+    tar -xf -
+    printf '%s\n' '$revision' > outputs/source-revision.txt
+"
+printf 'PASS Deployment %s to %s:%s\n' "$revision" "$endpoint" "$remote"
+printf 'Deployment directory: %s\n' "$remote"
