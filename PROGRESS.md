@@ -70,4 +70,4 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## Temporary-rig roll experiment
 
 - PASS for 540p30 preflight, host and Pi regression, and two complete 600-frame acquisition trials on the experimental branch. The operator confirmed the temporary mount and 180° orientation. The IMU windows contained no intervals at or above 10 ms.
-- BLOCKED for the provisional fit. Both recordings showed insufficient image rotation and gyro excitation. The next take requires operator readiness and observable roll motion. The independent evaluation and HDMI comparison are pending. [Temporary-rig handoff](reports/handoff/TEMP-RIG-001.md)
+- BLOCKED for the provisional fit. Both complete recordings showed insufficient image rotation and gyro excitation. Two direct-cue startup windows were rejected by the stationary bias gate before camera recording. The independent evaluation and HDMI comparison are pending. [Temporary-rig handoff](reports/handoff/TEMP-RIG-001.md)
