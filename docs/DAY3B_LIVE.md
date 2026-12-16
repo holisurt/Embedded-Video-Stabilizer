@@ -1,5 +1,7 @@
 # D3B-B04 experimental live roll protocol
 
+For the approved native timing artifact and the current native GPU rollout, follow the [staged native GPU operator protocol](../reports/handoff/D3B-NATIVE-GPU-001.md). The older commands below retain their original scope and native motion restrictions.
+
 B04.1 passed. The first B04.2 run completed 238/240 GPU warps and failed the zero-invalid-frame gate. Follow the [IMU timing investigation](../reports/handoff/D3B-B04-IMU-DIAG.md) before a controlled stationary retry. B04.3 awaits review of a passing B04.2.
 
 The current checkpoint adds a fixed backend and GPU dispatch comparison plus a required stationary screening PASS before motion. Use the [FIX-001 handoff](../reports/handoff/D3B-B04-FIX-001.md) for current commands and predecessor evidence. The earlier commands below describe the original live experiment sequence.

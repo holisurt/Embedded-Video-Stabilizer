@@ -35,3 +35,7 @@ The matrix records a 195 ms synchronous smoothing drain and a 197 ms IMU dequeue
 ### ADR-23 Effective timing scoped to native acquisition and workload
 
 Accepted for host implementation. Preserve the immutable provisional Phase 3A axis and Python effective offset. Qualify the native effective offset using the fixed axis, two matched raw H.264 captures, a deterministic frozen candidate, and a separate held-out score. Seal the result with stationary, source, binary and capture provenance. Require a matched GPU-workload check and explicit Technical Lead approval before enabling native motion. [Qualification protocol](../reports/handoff/D3B-NATIVE-TIME-001.md)
+
+### ADR-24 Bounded paired evidence for native GPU timing and quality
+
+Accepted for host implementation. The staged native GPU CLI pins the approved raw timing artifact and the measured native binary hashes. An independent output worker retains the identical source frame and actual GPU readback as I420 in a fixed 20-second arena, with an 18-entry queue to absorb the 15-frame smoothing tail. Hardware H.264 runs serially after the timed live stage. Report matched stationary overhead before the moving diagnostic, and bind each moving stage to Technical Lead review of its sealed predecessor. Preview has a separate stationary check and a workload-specific holdout. [Native GPU operator protocol](../reports/handoff/D3B-NATIVE-GPU-001.md)

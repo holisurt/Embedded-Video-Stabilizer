@@ -108,6 +108,16 @@ class HardwareEncoder:
             self.first_submit_boottime_ns = clock_gettime_ns(CLOCK_BOOTTIME)
         i420 = self.converter.convert(bgra)
         converted = perf_counter_ns()
+        self.submit_i420(i420)
+        return converted-started, perf_counter_ns()-converted
+
+    def submit_i420(self, i420: NDArray[np.uint8]) -> None:
+        """Submit an already converted, contiguous I420 plane to the same encoder."""
+        width, height = self.size
+        if i420.shape != (height*3//2, width) or i420.dtype != np.uint8 or not i420.flags.c_contiguous:
+            raise ValueError("Encoder requires packed uint8 I420 at its configured size")
+        if self.first_submit_boottime_ns is None:
+            self.first_submit_boottime_ns = clock_gettime_ns(CLOCK_BOOTTIME)
         payload = memoryview(i420).cast("B")
         deadline = monotonic() + 5
         while payload:
@@ -125,7 +135,6 @@ class HardwareEncoder:
             if payload and monotonic() >= deadline:
                 raise TimeoutError(f"Hardware encoder frame submission exceeded 5 s. See {self.log}")
         self.submitted += 1
-        return converted-started, perf_counter_ns()-converted
 
     def __exit__(self, error_type, *_exc) -> None:
         started = perf_counter_ns()

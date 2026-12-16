@@ -17,6 +17,7 @@ import numpy as np
 from embedded_video_stabilizer import live_roll as live, temporary_rig as roll
 from embedded_video_stabilizer.capture import CameraFrame, CameraSource, boottime_ns
 from embedded_video_stabilizer.imu.mpu6050 import ImuObservation
+from embedded_video_stabilizer.live_roll_media import PairedOutput
 from embedded_video_stabilizer.recording import rows
 
 SIZE = (16, 12)
@@ -99,7 +100,8 @@ class SimulatedRig:
             while not pending.empty():
                 pending.get_nowait()
 
-        source = SimpleNamespace(error=None, dropped=0, captured=0, peak=0, pending=pending, drain_pending=drain)
+        source = SimpleNamespace(error=None, dropped=0, captured=0, peak=0, pending=pending, drain_pending=drain,
+                                 native_capacity=1024, native_peak=0, native_overflow=False)
         stop = Event()
         with (target / "imu.csv").open("x", newline="") as handle:
             writer = csv.writer(handle)
@@ -158,6 +160,26 @@ class SimulatedRig:
 
 
 class LiveRollTest(TestCase):
+    def test_matched_mode_pairs_live_worker_outputs_with_their_camera_frames(self):
+        rig = SimulatedRig(realtime=True)
+        with TemporaryDirectory() as tmp, redirect_stdout(StringIO()), patch.object(roll, "SIZE", SIZE), \
+                patch.object(roll, "SECONDS", 1), patch.object(live, "startup_bias", return_value=BIAS):
+            target = Path(tmp)
+            fit = {"offset_ns": -3_000_000, "axis_in_imu": [0., 1., 0.],
+                   "camera_signature": roll.stream_signature(0, CONFIG, str(CROP))}
+            with PairedOutput(SIZE, 30, 30, memory_available=1024**3) as output:
+                report = live.execute(target, "stationary", fit, Path("synthetic-warp"), health_read=health,
+                                      gpu_factory=rig.gpu, camera_factory=rig.camera, imu_factory=rig.imu,
+                                      gpu_dispatch="worker", native_imu_library=Path("synthetic-imu"),
+                                      matched_optical_workload=True, processed_output=output, check_output=output.check)
+            self.assertEqual(report["gpu_completed_frames"], 30, report)
+            self.assertEqual([row[0] for row in output.records], rig.gpu_ids)
+            camera = list(rows(target / "camera.csv"))
+            decisions = list(rows(target / "decisions.csv"))
+            self.assertEqual([row[1] for row in output.records], [int(row["sensor_ns"]) for row in camera])
+            self.assertEqual([row[3] for row in output.records], [int(row["gpu_done_ns"]) for row in decisions])
+            self.assertEqual(rig.closed, {"camera", "imu", "gpu"})
+
     def run_simulation(self, target, scenario="stationary", *, diagnostic=None, imu_timing=False,
                        gpu_dispatch="inline", **faults):
         rig = SimulatedRig(realtime=diagnostic == "imu-only", **faults)

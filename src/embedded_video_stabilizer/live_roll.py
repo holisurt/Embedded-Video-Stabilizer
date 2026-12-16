@@ -302,7 +302,7 @@ def verify_camera(configuration: dict, frame: CameraFrame, signature: dict) -> N
 
 def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | None, signature: dict,
                  check_health: Callable[[], None], decision_writer,
-                 dispatch: Callable[[ImuObservation, int], None] | None = None) -> None:
+                 dispatch: Callable[[ImuObservation, int], None] | None = None, *, optical_tail: bool = False) -> None:
     """Drive both source queues from the EGL owner. Producers never wait on GPU calls."""
     deadline = monotonic()+3
     while True:
@@ -329,7 +329,7 @@ def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | 
             stream.push_frame(RollFrame(frame.frame_id, frame.sensor_timestamp_ns, frame.host_observation_ns, frame.pixels))
     if stream is not None:
         deadline = monotonic()+.25
-        while stream.waiting and monotonic() < deadline:
+        while (stream.waiting or optical_tail) and monotonic() < deadline:
             check_health()
             if imu.error is not None:
                 raise RuntimeError("Live IMU tail acquisition failed") from imu.error
@@ -382,11 +382,16 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
             health_read: Callable[[], dict] = pi_health, gpu_factory=NativeWarp, camera_factory=CameraSource,
             imu_factory=logged_imu, processed_output: Callable[[ProcessedRollFrame], None] | None = None,
             diagnostic: str | None = None, imu_timing: bool = False, gpu_dispatch: str = "inline",
-            native_imu_library: Path | None = None, screening: bool = False) -> dict:
+            native_imu_library: Path | None = None, screening: bool = False,
+            matched_optical_workload: bool = False, check_output: Callable[[], None] | None = None) -> dict:
     if diagnostic is not None and (scenario != "stationary" or diagnostic not in DIAGNOSTIC_MODES):
         raise ValueError("IMU diagnostics use the matched stationary workload")
     imu_only = diagnostic == "imu-only"
     scenario_frames = 0 if imu_only else SCENARIOS[scenario][0]
+    if matched_optical_workload:
+        if diagnostic is not None or scenario not in ("stationary", "roll") or native_imu_library is None or gpu_dispatch != "worker":
+            raise ValueError("Matched optical runs require native acquisition and the GPU dispatch worker")
+        scenario_frames = roll.SECONDS * roll.FPS
     signature = fit["camera_signature"]
     config = roll.roll_config()
     monitor = ThermalMonitor(target / "thermal.csv", health_read)
@@ -427,6 +432,8 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                 monitor.check()
                 if gpu_worker is not None:
                     gpu_worker.check()
+                if check_output is not None:
+                    check_output()
 
             with monitor, backend as gpu, gc_trace(target / "gc.csv", imu_timing), \
                     observation_writer(camera_writer, True) as emit:
@@ -436,7 +443,8 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                 sink = gpu_worker if gpu_worker is not None else LiveRollSink(
                     decision_writer, gpu, output=processed_output, stop=monitor.stop,
                 )
-                cues = {3*roll.FPS: "BEGIN_GENTLE_ROLL", 9*roll.FPS: "STOP_MOTION"} if scenario == "roll" else {}
+                start, end = (4, 16) if matched_optical_workload else (3, 9)
+                cues = {start*roll.FPS: "BEGIN_GENTLE_ROLL", end*roll.FPS: "STOP_MOTION"} if scenario == "roll" else {}
 
                 def record(frame: CameraFrame, acquisition_status: str) -> None:
                     cue = cues.get(frame.frame_id, "") if verified.is_set() and not monitor.stop.is_set() else ""
@@ -483,7 +491,8 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                             if actual != signature:
                                 raise ValueError(f"Negotiated live camera profile differs from the accepted fit: {actual}")
                             verified.set()
-                            drive_camera(camera, imu, stream, signature, check_work, decision_writer, dispatch)
+                            drive_camera(camera, imu, stream, signature, check_work, decision_writer, dispatch,
+                                         optical_tail=matched_optical_workload)
                             boundaries["camera_close_enter_ns"] = boottime_ns()
                         boundaries["camera_close_return_ns"] = boottime_ns()
                     print("CUE CAPTURE_FINISHED", flush=True)
@@ -518,7 +527,7 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         "imu_backend": "native" if native_imu_library is not None else "python",
         "native_imu_fifo": ({"capacity": imu.native_capacity, "peak": imu.native_peak,
                              "overflow": imu.native_overflow} if imu is not None and native_imu_library is not None else None),
-        "screening": screening,
+        "screening": screening, "matched_optical_workload": matched_optical_workload,
         "pose_stream": pose_stream,
         "gpu_dispatch": gpu_dispatch,
         "gpu_work_queue": ({"capacity": gpu_worker.queue.maxsize, "peak": gpu_worker.peak,
@@ -645,8 +654,8 @@ def gates(result: dict) -> list[str]:
         result["peak_abs_projected_gyro_deg_s"] < 4 or (result["max_abs_applied_roll_deg"] or 0) < .1
     ):
         failed.append("controlled roll lacked gyro excitation or applied image correction")
-    if scenario == "sustain" and (not imu or not imu["continuous_observation"]):
-        failed.append("sustained IMU continuity failed at the 10 ms boundary")
+    if (scenario == "sustain" or result.get("matched_optical_workload")) and (not imu or not imu["continuous_observation"]):
+        failed.append("active IMU continuity failed at the 10 ms boundary")
     return failed
 
 

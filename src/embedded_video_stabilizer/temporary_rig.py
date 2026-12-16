@@ -400,6 +400,30 @@ def stabilized_poses(take, fit_result, left, right, a, b):
     return [result for pose in poses.quaternions if (result := smoother.push(pose)) is not None] + list(smoother.drain())
 
 
+def visual_quality(measured: list[np.ndarray], invalid: list[float]) -> dict:
+    """Apply the Phase 3A comparison gates to matched visual observations."""
+    frame_count = len(invalid)
+    common = np.isfinite(measured[0][:, 0]) & np.isfinite(measured[1][:, 0])
+    rotation = [float(np.rad2deg(np.sqrt(np.mean(signal[common, 0]**2)))) for signal in measured] if common.any() else None
+    displacement = [float(np.sqrt(np.mean(signal[common, 1]**2))) for signal in measured] if common.any() else None
+    gain = 1-rotation[1]/rotation[0] if rotation and rotation[0] > 0 else 0.0
+    failed = []
+    if common.sum() < 0.75*(frame_count-1):
+        failed.append("common visual feature pairs below 75%")
+    if rotation is None or rotation[0] < 0.08:
+        failed.append("raw image rotation RMS below 0.08 deg/frame or unavailable")
+    if gain < 0.15:
+        failed.append("image rotation RMS reduction below 15%")
+    if max(invalid) > 0.05:
+        failed.append("invalid output area above 5%")
+    return {
+        "acceptance": "FAIL" if failed else "PASS", "failed_gates": failed,
+        "visual_pairs": int(common.sum()), "image_rotation_rms_deg_per_frame_raw_stabilized": rotation,
+        "feature_displacement_rms_px_raw_stabilized": displacement, "rotation_reduction_fraction": gain,
+        "invalid_fraction_mean": float(np.mean(invalid)), "invalid_fraction_max": max(invalid),
+    }
+
+
 def evaluate(path: Path, calibration: Path, target: Path) -> dict:
     take = read_take(path, "evaluation")
     provisional = read_json(calibration)
@@ -445,31 +469,15 @@ def evaluate(path: Path, calibration: Path, target: Path) -> dict:
             1 for _ in decode_video(stage / "comparison.mp4", FPS, (2*SIZE[0], SIZE[1]))
         ) != frame_count:
             raise ValueError("Encoded output frame count differs from the emitted frame ledger")
-        common = np.isfinite(measured[0][:, 0]) & np.isfinite(measured[1][:, 0])
-        rotation = [float(np.rad2deg(np.sqrt(np.mean(signal[common, 0]**2)))) for signal in measured] if common.any() else None
-        displacement = [float(np.sqrt(np.mean(signal[common, 1]**2))) for signal in measured] if common.any() else None
-        invalid = [row[-1] for row in ledger]
-        gain = 1-rotation[1]/rotation[0] if rotation and rotation[0] > 0 else 0.0
-        failed = []
-        if common.sum() < 0.75*(frame_count-1):
-            failed.append("common visual feature pairs below 75%")
-        if rotation is None or rotation[0] < 0.08:
-            failed.append("raw image rotation RMS below 0.08 deg/frame or unavailable")
-        if gain < 0.15:
-            failed.append("image rotation RMS reduction below 15%")
-        if max(invalid) > 0.05:
-            failed.append("invalid output area above 5%")
+        quality = visual_quality(measured, [row[-1] for row in ledger])
         result = {
-            "status": LABEL, "acceptance": "FAIL" if failed else "PASS", "failed_gates": failed,
+            "status": LABEL, **quality,
             "evaluation_session": take.metadata["session"], "provisional_calibration": provisional,
             "input_frames": len(take.frame_times), "decoded_pairs_and_comparison": frame_count, "source_frame_range": [left, right-1],
             "excluded_outside_continuous_imu_section": len(take.frame_times)-frame_count,
             "recorded_imu_sections": len(take.sections), "max_used_imu_interval_ns": max(np.diff(take.imu_times[a:b]).tolist()),
             "camera_frame_rate_from_timestamps": FPS*(len(take.frame_times)-1)/(FPS*(take.frame_times[-1]-take.frame_times[0])*1e-9),
-            "visual_pairs": int(common.sum()), "image_rotation_rms_deg_per_frame_raw_stabilized": rotation,
-            "feature_displacement_rms_px_raw_stabilized": displacement, "rotation_reduction_fraction": gain,
             "lookahead_frames": LOOKAHEAD_FRAMES, "smoothing_strength": SMOOTHING_STRENGTH,
-            "crop_zoom_both": CROP_ZOOM, "invalid_fraction_mean": float(np.mean(invalid)), "invalid_fraction_max": max(invalid),
         }
         write_rows(stage / "frames.csv", ("source_frame_id", "sensor_ns", "output_pts_ns", "invalid_fraction"), ledger)
         write_json(stage / "metrics.json", result)

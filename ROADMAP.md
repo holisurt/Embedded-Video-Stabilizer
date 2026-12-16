@@ -13,4 +13,4 @@ The required board, power, camera, selected IMU and wiring passed component chec
 
 See the [Day 2 pre-rig handoff](reports/handoff/D2-CLOSE-001.md) for the original measurements and the [Day 2+ handoff](reports/handoff/D2X-CLOSE-001.md) for the hardened headless release and next session prerequisites.
 
-The fixed B04 backend/recovery matrix and formal native stationary evidence have been audited. The next operator gate is native timing qualification using two independent estimates and a frozen-candidate raw H.264 holdout. Native B04.3 additionally requires a matched GPU timing check and explicit Technical Lead approval. [Native timing protocol](reports/handoff/D3B-NATIVE-TIME-001.md)
+The fixed B04 backend/recovery matrix and formal native stationary evidence have been audited. Native raw timing qualification passed at a frozen −3 ms. The next operator gate is the matched GPU stationary baseline, followed by a stationary paired-output control and a reviewed GPU timing holdout. Native live quality and HDMI each have their own subsequent gates. [Native GPU operator protocol](reports/handoff/D3B-NATIVE-GPU-001.md)
