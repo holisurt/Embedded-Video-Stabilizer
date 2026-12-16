@@ -25,6 +25,12 @@ from embedded_video_stabilizer.recording import profile_git_state, read_json, wr
 
 PROTOCOL = "day3_prototype_v1_roll_v1"
 EXPERIMENT_IDS = {
+    "native-time-estimate-a": "D3B-NATIVE-TIME-A",
+    "native-time-estimate-b": "D3B-NATIVE-TIME-B",
+    "native-time-holdout": "D3B-NATIVE-TIME-HOLDOUT",
+    "native-time-estimate": "D3B-NATIVE-TIME-ESTIMATE",
+    "native-time-freeze": "D3B-NATIVE-TIME-FREEZE",
+    "native-time-qualify": "D3B-NATIVE-TIME-QUALIFY",
     "preflight": "D3-PREFLIGHT-001",
     "stationary": "D3-BIAS-001",
     "orientation": "D3-ORIENTATION-001",

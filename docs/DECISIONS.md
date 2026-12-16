@@ -31,3 +31,7 @@ Accepted describes a baseline engineering decision. Proposed decisions await mea
 ### B04 recovery dispatch and native acquisition candidates
 
 The matrix records a 195 ms synchronous smoothing drain and a 197 ms IMU dequeue delay. For the dispatch experiment, move only completed roll decisions to a bounded FIFO and create, use, and close EGL on its worker. The sensor consumer keeps pose ownership. A full FIFO fails the run with an explicit outcome and health cancellation lets the current native call return before closing the ledger. A separate acquisition experiment keeps the Python baseline and tests a native polling worker using the same register, wait and timestamp boundaries. The native worker has no Python callback. Offset validity and Pi timing remain separate operator gates. See the B04-FIX-001 handoff for the test matrix.
+
+### ADR-23 Effective timing scoped to native acquisition and workload
+
+Accepted for host implementation. Preserve the immutable provisional Phase 3A axis and Python effective offset. Qualify the native effective offset using the fixed axis, two matched raw H.264 captures, a deterministic frozen candidate, and a separate held-out score. Seal the result with stationary, source, binary and capture provenance. Require a matched GPU-workload check and explicit Technical Lead approval before enabling native motion. [Qualification protocol](../reports/handoff/D3B-NATIVE-TIME-001.md)

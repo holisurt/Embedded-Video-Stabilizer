@@ -79,6 +79,8 @@ def roll_config() -> dict:
 def capture_into(
     target: Path, purpose: str, rotate: int, *,
     expected_camera: dict | None = None, provenance: dict | None = None,
+    native_library: Path | None = None, capture_label: str = LABEL,
+    check_health: Callable[[], None] | None = None, stop: Event | None = None,
 ) -> dict:
     """Capture into a caller-owned fresh directory using the 540p roll profile."""
     config = roll_config()
@@ -100,19 +102,25 @@ def capture_into(
             cue_file.flush()
 
         cue("BIAS_STATIONARY")
-        imu = stack.enter_context(logged_imu(target, config["imu"], timing=False, batch=True))
-        bias = startup_bias(imu, Event(), purpose)
+        imu = stack.enter_context(logged_imu(target, config["imu"], timing=False, batch=True,
+                                            native_library=native_library))
+        bias = startup_bias(imu, stop if stop is not None else Event(), purpose)
+        if check_health is not None:
+            check_health()
         if bias is None:
             raise RuntimeError("Stationary startup interrupted")
         encoder = stack.enter_context(HardwareEncoder(target / "raw.mp4", SIZE, fps=FPS,
                                                       bitrate=config["encode"]["bitrate_bps"]))
         camera = stack.enter_context(CameraSource(SIZE, fps=FPS, capacity=24, rotate_180=rotate == 180,
-                                                 observe=record, limit_frames=SECONDS*FPS))
+                                                 observe=record, limit_frames=SECONDS*FPS,
+                                                 verify_transform=native_library is not None))
         count = 0
         cues = {0: "START_STATIONARY", 4*FPS: "BEGIN_GENTLE_ROLL", 16*FPS: "STOP_MOTION"}
         previous = None
         signature = None
         for frame in camera.frames():
+            if check_health is not None:
+                check_health()
             validate_camera_frame(frame, count, previous)
             if signature is None:
                 signature = stream_signature(rotate, camera.configuration, str(frame.scaler_crop))
@@ -131,13 +139,15 @@ def capture_into(
         # Leave IMU coverage beyond the last exposure for either sign of the offset.
         deadline = monotonic() + 0.35
         while monotonic() < deadline:
+            if check_health is not None:
+                check_health()
             imu.get()
         cue("CAPTURE_FINISHED")
     if imu.error is not None or imu.dropped:
         raise RuntimeError("Incomplete IMU recording") from imu.error
     stream = verify_video(target / "raw.mp4", size=SIZE, fps=FPS, frames=count)
     metadata = {
-        "status": LABEL, "purpose": purpose, "session": str(uuid4()), "size": list(SIZE), "fps": FPS,
+        "status": capture_label, "purpose": purpose, "session": str(uuid4()), "size": list(SIZE), "fps": FPS,
         "frames": count, "rotate_degrees": rotate, "camera": camera.configuration, "bias": bias,
         "imu_logged": imu.captured, "imu_queue_dropped": imu.dropped, "stream": stream,
         "camera_timestamp": "libcamera SensorTimestamp (CLOCK_BOOTTIME)",
@@ -146,7 +156,10 @@ def capture_into(
     }
     if provenance is not None:
         metadata["day3"] = provenance
-    take = read_take(target, purpose, metadata=metadata)
+    if native_library is not None:
+        metadata["native_imu_fifo"] = {"capacity": imu.native_capacity, "peak": imu.native_peak,
+                                        "overflow": imu.native_overflow}
+    take = read_take(target, purpose, metadata=metadata, capture_label=capture_label)
     padding_ns = OFFSET_RANGE_NS if purpose == "calibration" else 0
     offset_ns = provenance.get("offset_ns", 0) if provenance is not None else 0
     left, right, a, b = covered_section(take, padding_ns, offset_ns)
@@ -206,9 +219,9 @@ def imu_sections(timestamps, statuses) -> tuple[tuple[int, int], ...]:
     return tuple(spans)
 
 
-def read_take(path: Path, purpose: str, *, metadata: dict | None = None) -> Take:
+def read_take(path: Path, purpose: str, *, metadata: dict | None = None, capture_label: str = LABEL) -> Take:
     meta = read_json(path / "capture.json") if metadata is None else metadata
-    if (meta["status"] != LABEL or meta["purpose"] != purpose or meta["size"] != list(SIZE)
+    if (meta["status"] != capture_label or meta["purpose"] != purpose or meta["size"] != list(SIZE)
             or meta["fps"] != FPS or meta["frames"] != SECONDS*FPS):
         raise ValueError(f"Expected an independent 20-second {purpose} take at 540p30")
     video = list(rows(path / "frames.csv"))
@@ -288,6 +301,25 @@ def covered_section(take: Take, padding_ns: int, offset_ns: int) -> tuple[int, i
     return left, right, a, b
 
 
+def signed_offset_curve(x: np.ndarray, y: np.ndarray, projected_rate: np.ndarray,
+                        image_rate: np.ndarray) -> tuple[np.ndarray, list[float]]:
+    """Integrate gyro on its native grid and correlate on a common camera interval."""
+    valid = np.isfinite(image_rate)
+    accumulated = np.r_[0.0, np.cumsum(np.diff(x)*(projected_rate[:-1]+projected_rate[1:])*0.5)]
+    candidates = np.arange(-OFFSET_RANGE_NS, OFFSET_RANGE_NS+1, OFFSET_STEP_NS)
+    target = image_rate[valid] - image_rate[valid].mean()
+    scores = []
+    for offset in candidates:
+        covered = y-offset*1e-9
+        if covered[0] < x[0]-1e-12 or covered[-1] > x[-1]+1e-12:
+            raise ValueError("Offset search would extrapolate")
+        matched = (np.diff(np.interp(covered, x, accumulated))/np.diff(y))[valid]
+        matched -= matched.mean()
+        denominator = np.linalg.norm(matched)*np.linalg.norm(target)
+        scores.append(float(matched @ target / denominator) if denominator else 0.0)
+    return candidates, scores
+
+
 def estimate_roll(take: Take, angles: np.ndarray) -> dict:
     left, right, a, b = covered_section(take, OFFSET_RANGE_NS, 0)
     times = np.array(take.frame_times[left:right], dtype=np.int64)
@@ -305,21 +337,7 @@ def estimate_roll(take: Take, angles: np.ndarray) -> dict:
     if valid.mean() < 0.75 or image_rate_std_deg_s < 2:
         raise ValueError(f"Image roll excitation failed: tracked pairs {valid.mean():.3f}, std {image_rate_std_deg_s:.3f} deg/s")
     axis = axes[0]
-    r = rates @ axis
-    # Integrate the observed scalar rate on the native grid, then compare the predicted
-    # angular change across each camera frame interval.
-    accumulated = np.r_[0.0, np.cumsum(np.diff(x)*(r[:-1]+r[1:])*0.5)]
-    candidates = np.arange(-OFFSET_RANGE_NS, OFFSET_RANGE_NS+1, OFFSET_STEP_NS)
-    target = image_rate[valid] - image_rate[valid].mean()
-    scores = []
-    for offset in candidates:
-        covered = y-offset*1e-9
-        if covered[0] < x[0]-1e-12 or covered[-1] > x[-1]+1e-12:
-            raise ValueError("Offset search would extrapolate")
-        matched = (np.diff(np.interp(covered, x, accumulated))/np.diff(y))[valid]
-        matched -= matched.mean()
-        denominator = np.linalg.norm(matched)*np.linalg.norm(target)
-        scores.append(float(matched @ target / denominator) if denominator else 0.0)
+    candidates, scores = signed_offset_curve(x, y, rates @ axis, image_rate)
     absolute = np.abs(scores)
     best = int(np.argmax(absolute))
     quality = float(absolute[best])
