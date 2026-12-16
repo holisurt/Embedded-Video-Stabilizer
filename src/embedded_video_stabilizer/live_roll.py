@@ -8,7 +8,7 @@ import csv
 from dataclasses import dataclass
 from math import atan2, degrees, isfinite
 from pathlib import Path
-from queue import Empty
+from queue import Empty, Full, Queue
 from resource import RUSAGE_SELF, getrusage
 import subprocess
 from threading import Event, Thread
@@ -35,6 +35,7 @@ IMU_POSE_CAPACITY = 192
 TEMP_LIMIT_C = 70
 DIAGNOSTIC_MODES = ("imu-only", "camera-imu", "camera-imu-gpu")
 DISPATCH_TRACE_CAPACITY = 4096
+GPU_WORK_CAPACITY = 18
 SCENARIOS = {
     "preflight": (15, None, "Hold stationary throughout startup bias and the 15-frame metadata probe."),
     "stationary": (8*roll.FPS, "preflight", "Hold stationary throughout startup bias and the 8-second GPU run."),
@@ -189,6 +190,92 @@ class LiveRollSink:
             self.output(ProcessedRollFrame(frame, output, done))
 
 
+class GpuDispatch:
+    """Bounded FIFO with one EGL and decision-ledger owner."""
+
+    def __init__(self, make_gpu, writer, output, health_stop: Event, capacity: int = GPU_WORK_CAPACITY) -> None:
+        self.make_gpu = make_gpu
+        self.writer = writer
+        self.output = output
+        self.health_stop = health_stop
+        self.queue: Queue[tuple[RollDecision, bool, int]] = Queue(capacity)
+        self.ready = Event()
+        self.closing = Event()
+        self.cancel = Event()
+        self.failure: Exception | None = None
+        self.overflow: tuple[RollDecision, bool] | None = None
+        self.tail = False
+        self.peak = self.max_queue_wait_ns = 0
+
+    def __enter__(self):
+        self.worker = Thread(target=self.run, name="live-roll-gpu")
+        self.worker.start()
+        try:
+            self.ready.wait()
+            self.check()
+        except BaseException:
+            self.cancel.set()
+            self.closing.set()
+            self.worker.join()
+            raise
+        return self
+
+    def check(self) -> None:
+        if self.failure is not None:
+            raise RuntimeError("GPU dispatch worker failed") from self.failure
+
+    def __call__(self, decision: RollDecision) -> None:
+        self.check()
+        try:
+            self.queue.put_nowait((decision, self.tail, boottime_ns()))
+        except Full as error:
+            self.overflow = decision, self.tail
+            raise RuntimeError("GPU dispatch FIFO reached its fixed capacity") from error
+        self.peak = max(self.peak, self.queue.qsize())
+
+    def discard(self, decision: RollDecision, tail: bool, reason: str) -> None:
+        status = decision.status if decision.status != "stabilized" else "dropped"
+        record_unprocessed(self.writer, decision.frame.frame_id, status, decision.reason or reason,
+                           "tail" if tail else "stream")
+
+    def run(self) -> None:
+        try:
+            with self.make_gpu() as gpu:
+                self.renderer, self.graphics_info = gpu.renderer, gpu.graphics_info
+                self.ready.set()
+                sink = LiveRollSink(self.writer, gpu, self.output)
+                while not (self.closing.is_set() and self.queue.empty()):
+                    try:
+                        decision, tail, enqueued_ns = self.queue.get(timeout=.005)
+                    except Empty:
+                        continue
+                    self.max_queue_wait_ns = max(self.max_queue_wait_ns, boottime_ns()-enqueued_ns)
+                    if self.cancel.is_set() or self.health_stop.is_set():
+                        self.discard(decision, tail, "gpu_dispatch_cancelled")
+                        continue
+                    sink.tail = tail
+                    try:
+                        sink(decision)
+                    except Exception as error:
+                        self.failure = error
+                        self.cancel.set()
+                if self.overflow is not None:
+                    self.discard(*self.overflow, "gpu_dispatch_full")
+        except Exception as error:
+            if self.failure is None:
+                self.failure = error
+        finally:
+            self.ready.set()
+
+    def __exit__(self, exc_type, *_exc) -> None:
+        if exc_type is not None:
+            self.cancel.set()
+        self.closing.set()
+        self.worker.join()
+        if exc_type is None:
+            self.check()
+
+
 def ingest_imu(stream: RollStream | None, imu: Mpu6050Source, *, wait_s: float = 0,
                dispatch: Callable[[ImuObservation, int], None] | None = None) -> None:
     for index in range(32):
@@ -293,7 +380,7 @@ def reconcile(target: Path, expected: int, *, aborted: bool) -> tuple[dict, list
 def execute(target: Path, scenario: str, fit: dict, library: Path, *,
             health_read: Callable[[], dict] = pi_health, gpu_factory=NativeWarp, camera_factory=CameraSource,
             imu_factory=logged_imu, processed_output: Callable[[ProcessedRollFrame], None] | None = None,
-            diagnostic: str | None = None, imu_timing: bool = False) -> dict:
+            diagnostic: str | None = None, imu_timing: bool = False, gpu_dispatch: str = "inline") -> dict:
     if diagnostic is not None and (scenario != "stationary" or diagnostic not in DIAGNOSTIC_MODES):
         raise ValueError("IMU diagnostics use the matched stationary workload")
     imu_only = diagnostic == "imu-only"
@@ -315,22 +402,38 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         dispatch_entries.append((sample.sample_id, sample.read_complete_ns, dequeued_ns))
 
     dispatch = record_dispatch if imu_timing else None
+    gpu_worker = None
     try:
-        backend = nullcontext(None) if diagnostic in ("imu-only", "camera-imu") else gpu_factory(
-            library, roll.SIZE, require_v3d=True,
-        )
         with (target / "camera.csv").open("x", newline="") as cf, (target / "decisions.csv").open("x", newline="") as df:
             camera_writer = csv.writer(cf)
             camera_writer.writerow(("frame_id", "sequence", "sensor_ns", "observed_ns", "exposure_us", "scaler_crop",
                                     "copy_ns", "status", "cue"))
             decision_writer = csv.writer(df)
             decision_writer.writerow(("frame_id", "status", "reason", "phase", *DECISION_EXTRA))
+            def make_gpu():
+                return gpu_factory(library, roll.SIZE, require_v3d=True)
+
+            if diagnostic in ("imu-only", "camera-imu"):
+                backend = nullcontext(None)
+            elif gpu_dispatch == "worker":
+                gpu_worker = GpuDispatch(make_gpu, decision_writer, processed_output, monitor.stop)
+                backend = gpu_worker
+            else:
+                backend = make_gpu()
+
+            def check_work() -> None:
+                monitor.check()
+                if gpu_worker is not None:
+                    gpu_worker.check()
+
             with monitor, backend as gpu, gc_trace(target / "gc.csv", imu_timing), \
                     observation_writer(camera_writer, True) as emit:
                 if gpu is not None:
                     gpu_info = {"renderer": gpu.renderer, "graphics": gpu.graphics_info}
                 verified = Event()
-                sink = LiveRollSink(decision_writer, gpu, output=processed_output, stop=monitor.stop)
+                sink = gpu_worker if gpu_worker is not None else LiveRollSink(
+                    decision_writer, gpu, output=processed_output, stop=monitor.stop,
+                )
                 cues = {3*roll.FPS: "BEGIN_GENTLE_ROLL", 9*roll.FPS: "STOP_MOTION"} if scenario == "roll" else {}
 
                 def record(frame: CameraFrame, acquisition_status: str) -> None:
@@ -376,7 +479,7 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                             if actual != signature:
                                 raise ValueError(f"Negotiated live camera profile differs from the accepted fit: {actual}")
                             verified.set()
-                            drive_camera(camera, imu, stream, signature, monitor.check, decision_writer, dispatch)
+                            drive_camera(camera, imu, stream, signature, check_work, decision_writer, dispatch)
                             boundaries["camera_close_enter_ns"] = boottime_ns()
                         boundaries["camera_close_return_ns"] = boottime_ns()
                     print("CUE CAPTURE_FINISHED", flush=True)
@@ -384,7 +487,7 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                 boundaries["imu_and_writer_close_return_ns"] = boottime_ns()
                 if imu.error is not None or (camera is not None and camera.error is not None):
                     raise RuntimeError("Live sensor failed during shutdown") from (imu.error or camera.error)
-                monitor.check()
+                check_work()
                 if stream is not None:
                     sink.tail = True
                     boundaries["tail_drain_enter_ns"] = boottime_ns()
@@ -409,6 +512,10 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         "imu_queue_peak": imu.peak if imu is not None else 0,
         "imu_queue_capacity": imu.pending.maxsize if imu is not None else None,
         "pose_stream": pose_stream,
+        "gpu_dispatch": gpu_dispatch,
+        "gpu_work_queue": ({"capacity": gpu_worker.queue.maxsize, "peak": gpu_worker.peak,
+                            "max_queue_wait_ns": gpu_worker.max_queue_wait_ns,
+                            "overflow": gpu_worker.overflow is not None} if gpu_worker is not None else None),
         "session_wall_s": elapsed, "mean_cpu_pct_one_core": 100*(cpu_seconds()-cpu_started)/max(elapsed, 1e-9),
         "peak_process_rss_kib": getrusage(RUSAGE_SELF).ru_maxrss,
     }
@@ -554,6 +661,7 @@ def main() -> int:
     parser.add_argument("--prior", type=Path, help="sealed PASS output of the preceding B04 scenario")
     parser.add_argument("--diagnostic", choices=DIAGNOSTIC_MODES, help="run an 8-second stationary comparison arm")
     parser.add_argument("--imu-timing", action="store_true", help="record bounded detailed IMU timing for the stationary run")
+    parser.add_argument("--gpu-dispatch", choices=("inline", "worker"), default="inline")
     for name in ("calibration", "fit", "evaluation", "reference"):
         parser.add_argument(f"--{name}", required=True)
     args = parser.parse_args()
@@ -587,14 +695,15 @@ def main() -> int:
         status = day3.run_experiment(
             args.output, command,
             lambda target: execute(target, args.scenario, evidence.fit, args.library, diagnostic=args.diagnostic,
-                                   imu_timing=args.imu_timing),
+                                   imu_timing=args.imu_timing, gpu_dispatch=args.gpu_dispatch),
             inputs={"device_model": model, "label": LABEL, "fit_manifest_sha256": FIT_MANIFEST,
                     "input_manifests": evidence.manifests, "library_sha256": library_hash,
                     "prior_manifest_sha256": previous_hash, "camera_signature": evidence.fit["camera_signature"],
                     "axis_in_imu": evidence.fit["axis_in_imu"], "offset_ns": evidence.fit["offset_ns"],
                     "lookahead": roll.LOOKAHEAD_FRAMES, "strength": roll.SMOOTHING_STRENGTH, "zoom": roll.CROP_ZOOM,
                     "clock": "CLOCK_BOOTTIME", "fan_off_operator_confirmed": True,
-                    "diagnostic": args.diagnostic, "imu_detailed_timing": args.imu_timing},
+                    "diagnostic": args.diagnostic, "imu_detailed_timing": args.imu_timing,
+                    "gpu_dispatch": args.gpu_dispatch},
         )
     except (day3.Blocked, FileNotFoundError, PermissionError) as error:
         print(f"BLOCKED {error}", flush=True)

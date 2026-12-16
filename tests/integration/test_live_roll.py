@@ -1,6 +1,6 @@
 """Host-only simulated live acquisition and GPU ownership tests."""
 
-from contextlib import contextmanager, redirect_stdout
+from contextlib import contextmanager, nullcontext, redirect_stdout
 import csv
 from io import StringIO
 from pathlib import Path
@@ -158,7 +158,8 @@ class SimulatedRig:
 
 
 class LiveRollTest(TestCase):
-    def run_simulation(self, target, scenario="stationary", *, diagnostic=None, imu_timing=False, **faults):
+    def run_simulation(self, target, scenario="stationary", *, diagnostic=None, imu_timing=False,
+                       gpu_dispatch="inline", **faults):
         rig = SimulatedRig(realtime=diagnostic == "imu-only", **faults)
         with redirect_stdout(StringIO()), patch.object(roll, "SIZE", SIZE), patch.object(live, "startup_bias", return_value=BIAS), \
                 patch.dict(live.SCENARIOS, stationary=(32, "preflight", "")):
@@ -166,7 +167,7 @@ class LiveRollTest(TestCase):
                    "camera_signature": roll.stream_signature(0, CONFIG, str(CROP))}
             report = live.execute(target, scenario, fit, Path("synthetic-library"), health_read=health,
                                   gpu_factory=rig.gpu, camera_factory=rig.camera, imu_factory=rig.imu,
-                                  diagnostic=diagnostic, imu_timing=imu_timing)
+                                  diagnostic=diagnostic, imu_timing=imu_timing, gpu_dispatch=gpu_dispatch)
         expected = {"imu"} if diagnostic == "imu-only" else {"camera", "imu"}
         if diagnostic not in ("imu-only", "camera-imu"):
             expected.add("gpu")
@@ -221,6 +222,56 @@ class LiveRollTest(TestCase):
             self.assertEqual(result["acceptance"], "PASS", result)
             self.assertIn("unstabilized camera outcomes", result["b04_2_gates_failed"])
             self.assertGreater(result["accounting"]["outcomes"]["invalid"], 0)
+
+    def test_worker_keeps_recovery_order_and_accounts_for_invalid_frame(self):
+        with TemporaryDirectory() as directory:
+            rig, result = self.run_simulation(Path(directory), gap=True, gpu_dispatch="worker", imu_timing=True)
+            self.assertEqual(result["acceptance"], "FAIL")
+            self.assertTrue(result["accounting"]["complete_accounting"])
+            self.assertEqual(result["accounting"]["outcomes"]["invalid"], 1)
+            self.assertEqual(rig.gpu_ids, [i for i in range(32) if i != 9])
+            self.assertFalse(result["gpu_work_queue"]["overflow"])
+
+    def test_worker_failure_and_fifo_overflow_preserve_terminal_outcomes(self):
+        with TemporaryDirectory() as directory:
+            _, result = self.run_simulation(Path(directory), gpu_dispatch="worker", gpu_error=True)
+            self.assertEqual(result["acceptance"], "FAIL")
+            self.assertEqual(result["accounting"]["reasons"]["gpu_failure"], 1)
+            self.assertTrue(result["accounting"]["complete_accounting"])
+
+        entered = Event()
+        release = Event()
+        output = StringIO()
+        pixels = np.zeros((12, 16, 4), np.uint8)
+        pixels[..., 3] = 255
+        geometry = live.RollStream(SIZE, (1, 0, 0), (0, 0, 0), 0, lambda _: None).geometry
+        request = geometry.request((1, 0, 0, 0), (1, 0, 0, 0))
+
+        def process(_pixels, _request, *, frame_id):
+            entered.set()
+            self.assertTrue(release.wait(1))
+            return pixels, SimpleNamespace(frame_id=frame_id, upload_submit_ns=0, draw_submit_ns=0, readback_ns=0)
+
+        def decision(frame_id, status="stabilized", reason=""):
+            frame = live.RollFrame(frame_id, 1, 2, pixels)
+            return live.RollDecision(frame, status, reason, request=request, lookahead_sensor_ns=1, lookahead_observed_ns=2)
+
+        worker = live.GpuDispatch(
+            lambda: nullcontext(SimpleNamespace(renderer="fake", graphics_info="fake", process=process)),
+            csv.writer(output), None, Event(), capacity=1,
+        )
+        with self.assertRaisesRegex(RuntimeError, "fixed capacity"):
+            with worker:
+                worker(decision(0))
+                try:
+                    self.assertTrue(entered.wait(1))
+                    worker(decision(1))
+                    worker(decision(2, "invalid", "imu_discontinuity"))
+                finally:
+                    release.set()
+        records = list(csv.reader(StringIO(output.getvalue())))
+        self.assertEqual([int(row[0]) for row in records], [0, 1, 2])
+        self.assertEqual(records[-1][1:3], ["invalid", "imu_discontinuity"])
 
     def test_gap_frames_invalid_and_regular_processing_recovers(self):
         with TemporaryDirectory() as directory:
