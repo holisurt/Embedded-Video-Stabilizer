@@ -25,6 +25,7 @@ from embedded_video_stabilizer.recording import profile_git_state, read_json, wr
 
 PROTOCOL = "day3_prototype_v1_roll_v1"
 EXPERIMENT_IDS = {
+    "native-preview-probe": "D3B-NATIVE-PREVIEW-PROBE",
     "native-gpu-baseline": "D3B-NATIVE-GPU-BASELINE",
     "native-gpu-reference": "D3B-NATIVE-GPU-REFERENCE",
     "native-gpu-motion": "D3B-NATIVE-GPU-MOTION",

@@ -13,4 +13,4 @@ The required board, power, camera, selected IMU and wiring passed component chec
 
 See the [Day 2 pre-rig handoff](reports/handoff/D2-CLOSE-001.md) for the original measurements and the [Day 2+ handoff](reports/handoff/D2X-CLOSE-001.md) for the hardened headless release and next session prerequisites.
 
-The fixed B04 backend/recovery matrix and formal native stationary evidence have been audited. Native raw timing qualification passed at a frozen −3 ms. The next operator gate is the matched GPU stationary baseline, followed by a stationary paired-output control and a reviewed GPU timing holdout. Native live quality and HDMI each have their own subsequent gates. [Native GPU operator protocol](reports/handoff/D3B-NATIVE-GPU-001.md)
+The native headless GPU timing and quality stages passed on the Pi, using the frozen −3 ms offset. The first stationary HDMI result failed pipe delivery while the stabilization workload passed. The next operator gate is stationary HDMI under the reviewed preview-only release; moving HDMI and independent workload evaluation follow its review. [HDMI operator protocol](reports/handoff/D3B-HDMI-001.md)

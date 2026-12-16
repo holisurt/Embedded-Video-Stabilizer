@@ -10,7 +10,8 @@ import subprocess
 import cv2
 import numpy as np
 
-from embedded_video_stabilizer import day3, day3b, live_roll as live, native_screening, native_timing, temporary_rig as roll
+from embedded_video_stabilizer import day3, day3b, live_roll as live, native_screening, native_timing, preview_continuation
+from embedded_video_stabilizer import temporary_rig as roll
 from embedded_video_stabilizer.imu.mpu6050 import GYRO_RAD_S_PER_LSB
 from embedded_video_stabilizer.live_roll_media import PairedOutput, comparison
 from embedded_video_stabilizer.recording import decode_video, frame_pts_ns, read_json, rows, software_writer, write_json, write_rows
@@ -81,17 +82,20 @@ def approved_inputs(workset: Path, confirmed: Path, timing: Path) -> tuple[dict,
     return phase_a.fit | {"offset_ns": OFFSET_NS}, run, report
 
 
-def prior_stage(suite: Path, stage: str, context: dict) -> str | None:
+def prior_stage(suite: Path, stage: str, context: dict, *, preview_anchor: str | None = None) -> str | None:
+    if stage == "preview-stationary" and preview_anchor is not None:
+        return preview_anchor
     previous = PRIOR[stage]
     if previous is None:
         return None
-    parent = prior_stage(suite, previous, context)
+    parent = prior_stage(suite, previous, context, preview_anchor=preview_anchor)
     path = suite / previous
     digest = day3.checked_evidence(path, f"native-gpu-{previous}", current_revision=True)
     inputs = read_json(path / "experiment.json")["inputs"]
+    requires_approval = previous in MOVING or (previous == "preview-stationary" and preview_anchor is not None)
     if (inputs["context"] != context or inputs["prior_manifest_sha256"] != parent or inputs["stage"] != previous
             or (previous not in OFFLINE and inputs.get("operator_ready") is not True)
-            or (previous in MOVING and inputs.get("approved_predecessor_sha256") != parent)):
+            or (requires_approval and inputs.get("approved_predecessor_sha256") != parent)):
         raise ValueError(f"Unexpected workload or predecessor in {previous}")
     return digest
 
@@ -122,6 +126,7 @@ def live_capture(target: Path, stage: str, fit: dict, library: Path, imu_library
     tap = None if stage == "baseline" else PairedOutput(
         roll.SIZE, frames, roll.FPS, preview=target / "preview.log" if stage in HDMI else None,
     )
+    paired_report = None
     try:
         with (tap if tap is not None else nullcontext()):
             metrics = live.execute(
@@ -133,7 +138,8 @@ def live_capture(target: Path, stage: str, fit: dict, library: Path, imu_library
                 tap.cancel.set()
     finally:
         if tap is not None:
-            write_json(target / "paired-output.json", tap.report(target))
+            paired_report = tap.report(target)
+            write_json(target / "paired-output.json", paired_report)
     if metrics["acceptance"] != "PASS":
         return metrics
     summary = {"acceptance": "PASS", "processing_fps": metrics["steady_processing_fps"],
@@ -142,11 +148,14 @@ def live_capture(target: Path, stage: str, fit: dict, library: Path, imu_library
     if tap is not None and (len(tap.records) != frames or tap.overflow_id is not None or tap.failure is not None):
         raise ValueError("Paired output is incomplete")
     if tap is not None and tap.preview is not None:
-        if tap.preview.failed or tap.preview.submitted + tap.preview.dropped != frames:
-            raise ValueError("HDMI pipe failed or its frame accounting is incomplete")
-        summary["preview_frames_sent"] = tap.preview.submitted
-        summary["preview_frames_dropped"] = tap.preview.dropped
-        if tap.preview.submitted < .9*frames:
+        assert paired_report is not None
+        preview = paired_report["preview"]
+        summary["preview_frames_sent"] = preview["fully_written"]
+        summary["preview_frames_dropped"] = preview["dropped"]
+        if (preview["pipe_failed"] or not preview["complete_accounting"] or preview["offered"] != frames
+                or preview["failed_frames"] or preview["partial_failed_bytes"]):
+            return summary | {"acceptance": "FAIL", "reason": "HDMI pipe failed or frame/byte reconciliation failed"}
+        if preview["fully_written"] < .9*frames:
             return summary | {"acceptance": "FAIL", "reason": "HDMI pipe sent less than 90% of the paired frames"}
     if stage == "reference":
         overhead = compare_controls(read_json(target.parent / "baseline/metrics.json"), metrics)
@@ -260,15 +269,18 @@ def evaluate(source: Path, target: Path, fit: dict) -> dict:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("stage", choices=("audit", *PRIOR))
+    parser.add_argument("stage", choices=("audit", "preview-review", *PRIOR))
     for name in ("workset", "confirmed", "timing", "suite"):
         parser.add_argument(f"--{name}", type=Path, required=True)
     parser.add_argument("--library", type=Path)
     parser.add_argument("--imu-library", type=Path)
     parser.add_argument("--approve-sha256", help="Technical Lead-reviewed digest of the preceding sealed stage")
+    parser.add_argument("--accepted-headless", type=Path, help="immutable accepted headless suite at 3bc8010")
+    parser.add_argument("--approve-preview-scope", help="Technical Lead-reviewed scope digest from preview-review")
     args = parser.parse_args()
     try:
-        if any(args.suite.resolve().is_relative_to(source.resolve()) for source in (args.workset, args.confirmed, args.timing)):
+        inputs_roots = (args.workset, args.confirmed, args.timing, args.accepted_headless)
+        if any(args.suite.resolve().is_relative_to(source.resolve()) for source in inputs_roots if source is not None):
             raise ValueError("Choose a fresh output root outside the approved evidence")
         fit, context, audit = approved_inputs(args.workset, args.confirmed, args.timing)
         stage = args.stage
@@ -277,7 +289,20 @@ def main() -> int:
             write_json(args.suite / "audit.json", audit)
             print("PASS native timing provenance")
             return 0
-        predecessor = prior_stage(args.suite, stage, context)
+        preview_anchor = None
+        if args.accepted_headless is not None or args.approve_preview_scope is not None or stage == "preview-review":
+            if args.accepted_headless is None or stage not in preview_continuation.CONTINUATION_STAGES:
+                raise day3.Blocked("Cross-revision continuation requires the accepted headless suite and an HDMI stage")
+            review = preview_continuation.review(args.accepted_headless, context)
+            if stage == "preview-review":
+                print(json.dumps(review, indent=2), flush=True)
+                return 0
+            if review["preview_scope_sha256"] != args.approve_preview_scope:
+                raise day3.Blocked("Supply the Technical Lead-approved preview scope digest")
+            preview_anchor = review["accepted_evaluation_manifest_sha256"]
+            context |= {"preview_continuation": review}
+        predecessor = (prior_stage(args.suite, stage, context, preview_anchor=preview_anchor)
+                       if preview_anchor is not None else prior_stage(args.suite, stage, context))
         inputs = {"context": context, "stage": stage, "prior_manifest_sha256": predecessor}
         if stage in OFFLINE:
             cv2.setNumThreads(1)
@@ -289,8 +314,9 @@ def main() -> int:
                 def action(target):
                     return evaluate(source, target, fit)
         else:
-            if stage in MOVING and args.approve_sha256 != predecessor:
-                raise day3.Blocked("Moving stages require explicit Technical Lead approval of the prior manifest digest")
+            requires_approval = stage in MOVING or (stage == "preview-stationary" and preview_anchor is not None)
+            if requires_approval and args.approve_sha256 != predecessor:
+                raise day3.Blocked("This stage requires explicit Technical Lead approval of the prior manifest digest")
             if args.library is None or args.imu_library is None:
                 raise ValueError("Provide both previously screened native libraries")
             require_library(args.library, context["screening_gpu_sha256"])
@@ -310,7 +336,7 @@ def main() -> int:
             day3.require_ready(f"{live.LABEL} / {stage}. Confirm Technical Lead review.",
                                "About 2 seconds for bias and 20 seconds of live capture. Moving runs encode after capture.", phases)
             inputs["operator_ready"] = True
-            inputs["approved_predecessor_sha256"] = args.approve_sha256 if stage in MOVING else None
+            inputs["approved_predecessor_sha256"] = args.approve_sha256 if requires_approval else None
 
             def action(target):
                 return live_capture(target, stage, fit, args.library, args.imu_library)

@@ -39,3 +39,7 @@ Accepted for host implementation. Preserve the immutable provisional Phase 3A ax
 ### ADR-24 Bounded paired evidence for native GPU timing and quality
 
 Accepted for host implementation. The staged native GPU CLI pins the approved raw timing artifact and the measured native binary hashes. An independent output worker retains the identical source frame and actual GPU readback as I420 in a fixed 20-second arena, with an 18-entry queue to absorb the 15-frame smoothing tail. Hardware H.264 runs serially after the timed live stage. Report matched stationary overhead before the moving diagnostic, and bind each moving stage to Technical Lead review of its sealed predecessor. Preview has a separate stationary check and a workload-specific holdout. [Native GPU operator protocol](../reports/handoff/D3B-NATIVE-GPU-001.md)
+
+### ADR-25 Asynchronous HDMI pipe with explicit release continuation
+
+Use a bounded dedicated writer for FFplay rawvideo, finish a partial frame before starting another, and drop whole incoming composites when the queue is full. The preview software reports exact pipe accounting separately from HDMI presentation. Reuse the pinned accepted headless result only through the explicitly reviewed HDMI-only scope digest and unchanged protected runtime fingerprints. [HDMI release audit and protocol](../reports/handoff/D3B-HDMI-001.md)

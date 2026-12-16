@@ -51,3 +51,7 @@ Day 2 verified the same Pi 4 Rev 1.5 over strict host-key SSH, Debian ARM64, GCC
 ## Day 3B recorded V3D replay
 
 The operator's accepted Raspberry Pi 4 replay at `34d6fd8` used V3D 4.2.14.0, EGL 1.5 and OpenGL ES 3.1. The ARM64 build and three native CTests passed. Recorded parity covered 600/600 frames, eight synthetic geometry cases and 100% valid-mask agreement. Paced processing reached 30.0069 steady FPS. Start and end throttle observations were `0x0`. The experiment exercised prerecorded inputs with the native warp. B04 will verify concurrent live acquisition and gyro-directed V3D processing separately. [B03 evidence closeout](../reports/handoff/D3B-B03-CLOSE.md)
+
+## HDMI evidence for native Experimental Live Roll
+
+At the previously tested native live checkpoint `3bc8010`, the operator reported RAW and STABILIZED panels visible on an enabled HDMI-A-2 output with a 1920×1080 mode and Pi FFplay 7.1.6. The stationary preview workload failed the software pipe gate at 104/600 frames. GPU processing retained 600/600 frames. Motion smoothness and display latency remain unverified. [Evidence and next operator check](../reports/handoff/D3B-HDMI-001.md)

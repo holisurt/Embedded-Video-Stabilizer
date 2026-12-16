@@ -109,11 +109,9 @@ class PairedOutput:
                     self.records.append((i, pair.sensor_ns, pair.observed_ns, pair.gpu_done_ns,
                                          frame_pts_ns(i, self.fps), pair.enqueued_ns, boottime_ns()))
                     if preview is not None:
-                        preview.submit(comparison(pair.raw, pair.stabilized, half_size=True))
-                        if preview.failed:
-                            raise RuntimeError("HDMI FFplay pipe failed")
-            if self.preview is not None and self.preview.failed and not self.cancel.is_set():
-                raise RuntimeError("HDMI FFplay exited unsuccessfully")
+                        preview.submit(comparison(pair.raw, pair.stabilized, half_size=True), source_ns=pair.sensor_ns)
+                if preview is not None:
+                    preview.cancelled = self.cancel.is_set()
         except Exception as error:
             self.failure = error
         finally:
@@ -135,11 +133,7 @@ class PairedOutput:
             "queued_peak": self.peak, "overflow_frame_id": self.overflow_id, "i420_arena_bytes": self.arena_bytes,
             "gpu_done_to_paired_i420": percentiles_ns(row[6]-row[3] for row in self.records),
             "failure": str(self.failure) if self.failure is not None else None,
-            "preview": None if self.preview is None else {
-                "pipe_submitted": self.preview.submitted, "pipe_dropped": self.preview.dropped,
-                "pipe_failed": self.preview.failed, "physical_display_latency_ns": None,
-                "physical_display_confirmed": None,
-            },
+            "preview": self.preview.report() if self.preview is not None else None,
         }
 
     def encode(self, target: Path, bitrate: int, check_health, *, encoder_factory=HardwareEncoder,
