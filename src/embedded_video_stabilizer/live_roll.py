@@ -35,6 +35,7 @@ IMU_POSE_CAPACITY = 192
 TEMP_LIMIT_C = 70
 DIAGNOSTIC_MODES = ("imu-only", "camera-imu", "camera-imu-gpu")
 DISPATCH_TRACE_CAPACITY = 4096
+SCREENING_TRACE_CAPACITY = 16384
 GPU_WORK_CAPACITY = 18
 SCENARIOS = {
     "preflight": (15, None, "Hold stationary throughout startup bias and the 15-frame metadata probe."),
@@ -380,7 +381,8 @@ def reconcile(target: Path, expected: int, *, aborted: bool) -> tuple[dict, list
 def execute(target: Path, scenario: str, fit: dict, library: Path, *,
             health_read: Callable[[], dict] = pi_health, gpu_factory=NativeWarp, camera_factory=CameraSource,
             imu_factory=logged_imu, processed_output: Callable[[ProcessedRollFrame], None] | None = None,
-            diagnostic: str | None = None, imu_timing: bool = False, gpu_dispatch: str = "inline") -> dict:
+            diagnostic: str | None = None, imu_timing: bool = False, gpu_dispatch: str = "inline",
+            native_imu_library: Path | None = None, screening: bool = False) -> dict:
     if diagnostic is not None and (scenario != "stationary" or diagnostic not in DIAGNOSTIC_MODES):
         raise ValueError("IMU diagnostics use the matched stationary workload")
     imu_only = diagnostic == "imu-only"
@@ -393,13 +395,13 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
     started, cpu_started = monotonic(), cpu_seconds()
     boundaries = {}
     diagnostic_window = None
-    dispatch_entries = deque(maxlen=DISPATCH_TRACE_CAPACITY)
+    dispatch_entries = deque(maxlen=SCREENING_TRACE_CAPACITY if screening else DISPATCH_TRACE_CAPACITY)
     dispatch_count = 0
 
     def record_dispatch(sample: ImuObservation, dequeued_ns: int) -> None:
         nonlocal dispatch_count
         dispatch_count += 1
-        dispatch_entries.append((sample.sample_id, sample.read_complete_ns, dequeued_ns))
+        dispatch_entries.append((sample.sample_id, sample.read_complete_ns, dequeued_ns, sample.ready_observed_ns))
 
     dispatch = record_dispatch if imu_timing else None
     gpu_worker = None
@@ -445,7 +447,9 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
                     if cue:
                         print(f"CUE {cue}", flush=True)
 
-                with imu_factory(target, config["imu"], timing=imu_timing, batch=True, detailed_timing=imu_timing) as imu:
+                imu_options = {"native_library": native_imu_library} if native_imu_library is not None else {}
+                with imu_factory(target, config["imu"], timing=imu_timing, batch=True,
+                                 detailed_timing=imu_timing, **imu_options) as imu:
                     boundaries["imu_enter_return_ns"] = boottime_ns()
                     print("CUE BIAS_STATIONARY", flush=True)
                     bias = startup_bias(imu, monitor.stop, f"Prototype V1 live {scenario}")
@@ -511,6 +515,10 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         "capture_queue_peak": camera.peak if camera is not None else 0,
         "imu_queue_peak": imu.peak if imu is not None else 0,
         "imu_queue_capacity": imu.pending.maxsize if imu is not None else None,
+        "imu_backend": "native" if native_imu_library is not None else "python",
+        "native_imu_fifo": ({"capacity": imu.native_capacity, "peak": imu.native_peak,
+                             "overflow": imu.native_overflow} if imu is not None and native_imu_library is not None else None),
+        "screening": screening,
         "pose_stream": pose_stream,
         "gpu_dispatch": gpu_dispatch,
         "gpu_work_queue": ({"capacity": gpu_worker.queue.maxsize, "peak": gpu_worker.peak,
@@ -527,7 +535,7 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
             result["kernel_sched_schedstats"] = None
         with (target / "imu-dispatch.csv").open("x", newline="") as handle:
             writer = csv.writer(handle)
-            writer.writerow(("sample_id", "read_complete_ns", "consumer_dequeued_ns"))
+            writer.writerow(("sample_id", "read_complete_ns", "consumer_dequeued_ns", "ready_ns"))
             writer.writerows(dispatch_entries)
         result["imu_dispatch_trace"] = {"retained": len(dispatch_entries), "evicted": dispatch_count-len(dispatch_entries)}
     if (target / "camera.csv").is_file() and (target / "decisions.csv").is_file():
@@ -535,6 +543,13 @@ def execute(target: Path, scenario: str, fit: dict, library: Path, *,
         if camera is not None:
             accounting["complete_accounting"] &= accounting["observed"] == camera.captured
         result.update(accounting=accounting, **measure(target, decisions, accounting, fit, bias, imu, diagnostic_window))
+        if imu_timing and result["imu_observation_window_ns"]:
+            lower, upper = result["imu_observation_window_ns"]
+            delays = [dequeued-done for _, done, dequeued, ready in dispatch_entries if lower <= ready <= upper]
+            result["imu_dispatch_trace"]["active"] = {
+                "samples": len(delays), "timing": percentiles_ns(delays),
+                "max_ms": max(delays)/1e6 if delays else None, "at_least_50_ms": sum(d >= 50_000_000 for d in delays),
+            }
         if failure is None:
             result["failed_gates"] = gates(result) if diagnostic is None else diagnostic_gates(result)
             if diagnostic == "camera-imu-gpu":
@@ -603,6 +618,8 @@ def gates(result: dict) -> list[str]:
     accounting, scenario = result["accounting"], result["scenario"]
     outcomes, camera, imu = accounting["outcomes"], accounting["camera"], result["imu"]
     failed = []
+    if result.get("imu_dispatch_trace", {}).get("evicted", 0):
+        failed.append("bounded IMU dispatch trace overflowed")
     if not accounting["complete_accounting"] or accounting["observed"] != accounting["expected"]:
         failed.append("incomplete camera accounting or requested count")
     if (accounting["sequence_missing"] or accounting["sequence_reversed"] or accounting["missing_sequence_metadata"]
@@ -662,11 +679,23 @@ def main() -> int:
     parser.add_argument("--diagnostic", choices=DIAGNOSTIC_MODES, help="run an 8-second stationary comparison arm")
     parser.add_argument("--imu-timing", action="store_true", help="record bounded detailed IMU timing for the stationary run")
     parser.add_argument("--gpu-dispatch", choices=("inline", "worker"), default="inline")
+    parser.add_argument("--imu-backend", choices=("python", "native"), default="python")
+    parser.add_argument("--imu-library", type=Path, help="path to libevs_imu.so")
+    parser.add_argument("--screening", action="store_true", help="separate stationary 60-second check after B04.2")
     for name in ("calibration", "fit", "evaluation", "reference"):
         parser.add_argument(f"--{name}", required=True)
     args = parser.parse_args()
-    if args.scenario != "stationary" and (args.diagnostic or args.imu_timing):
-        parser.error("The timing investigation uses the 8-second stationary workload")
+    if args.screening and args.scenario != "sustain":
+        parser.error("--screening requires sustain")
+    if args.diagnostic and args.scenario != "stationary":
+        parser.error("The matched diagnostic uses the 8-second stationary workload")
+    if args.imu_timing and args.scenario != "stationary" and not args.screening:
+        parser.error("IMU tracing requires stationary or a stationary screening check")
+    native = args.imu_backend == "native"
+    if native and args.imu_library is None:
+        parser.error("The native backend requires --imu-library")
+    if native and (args.scenario == "roll" or (args.scenario == "sustain" and not args.screening)):
+        parser.error("Native timing/offset validity awaits review. Use stationary diagnostics and screening.")
     try:
         model = day3.require_pi()
         if not args.library.is_file():
@@ -680,7 +709,12 @@ def main() -> int:
         if evidence.manifests["fit"] != FIT_MANIFEST or evidence.fit["offset_ns"] != -1_000_000:
             raise day3.Blocked("Use the accepted Prototype V1 Phase 3A fit")
         frames, predecessor, phases = SCENARIOS[args.scenario]
+        if args.screening:
+            predecessor = "native-stationary" if native else "stationary"
+        elif args.scenario == "roll":
+            predecessor = "screening"
         library_hash = day3.digest(args.library)
+        imu_library_hash = day3.digest(args.imu_library) if args.imu_library is not None else None
         previous_hash = None
         if predecessor:
             if args.prior is None:
@@ -689,13 +723,28 @@ def main() -> int:
             prior = read_json(args.prior / "experiment.json")["inputs"]
             if prior["fit_manifest_sha256"] != FIT_MANIFEST or prior["library_sha256"] != library_hash:
                 raise day3.Blocked("The preceding experiment used a different fit or native build")
-        command = f"live-diag-{args.diagnostic}" if args.diagnostic else f"live-{args.scenario}"
+            if (args.screening or args.scenario == "roll") and (
+                prior.get("gpu_dispatch", "inline") != args.gpu_dispatch
+                or prior.get("imu_backend", "python") != args.imu_backend
+            ):
+                raise day3.Blocked("Use the preceding PASS for the selected IMU backend and GPU dispatch")
+            if native and prior.get("imu_library_sha256") != imu_library_hash:
+                raise day3.Blocked("The preceding experiment must identify the selected native IMU build")
+        if args.screening:
+            command = "live-screening"
+        elif args.diagnostic:
+            command = f"live-diag-{args.diagnostic}"
+        elif native and args.scenario == "stationary":
+            command = "live-native-stationary"
+        else:
+            command = f"live-{args.scenario}"
         readiness = f"IMU timing diagnostic {args.diagnostic}" if args.diagnostic else f"{LABEL}, {args.scenario}"
         day3.require_ready(readiness, f"About 2 seconds of startup bias plus {frames/roll.FPS:g} seconds of sampling.", phases)
         status = day3.run_experiment(
             args.output, command,
             lambda target: execute(target, args.scenario, evidence.fit, args.library, diagnostic=args.diagnostic,
-                                   imu_timing=args.imu_timing, gpu_dispatch=args.gpu_dispatch),
+                                   imu_timing=args.imu_timing, gpu_dispatch=args.gpu_dispatch,
+                                   native_imu_library=args.imu_library if native else None, screening=args.screening),
             inputs={"device_model": model, "label": LABEL, "fit_manifest_sha256": FIT_MANIFEST,
                     "input_manifests": evidence.manifests, "library_sha256": library_hash,
                     "prior_manifest_sha256": previous_hash, "camera_signature": evidence.fit["camera_signature"],
@@ -703,7 +752,8 @@ def main() -> int:
                     "lookahead": roll.LOOKAHEAD_FRAMES, "strength": roll.SMOOTHING_STRENGTH, "zoom": roll.CROP_ZOOM,
                     "clock": "CLOCK_BOOTTIME", "fan_off_operator_confirmed": True,
                     "diagnostic": args.diagnostic, "imu_detailed_timing": args.imu_timing,
-                    "gpu_dispatch": args.gpu_dispatch},
+                    "gpu_dispatch": args.gpu_dispatch, "imu_backend": args.imu_backend,
+                    "imu_library_sha256": imu_library_hash, "screening": args.screening},
         )
     except (day3.Blocked, FileNotFoundError, PermissionError) as error:
         print(f"BLOCKED {error}", flush=True)

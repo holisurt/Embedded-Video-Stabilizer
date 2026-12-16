@@ -31,3 +31,4 @@ cmake -S native -B build/day3b -DCMAKE_BUILD_TYPE=Release -DEVS_TEST_SHADER_FAIL
 cmake --build build/day3b -j2
 EGL_PLATFORM=surfaceless ctest --test-dir build/day3b --output-on-failure
 printf 'PASS Native library: %s/build/day3b/libevs_gpu.so\n' "$root"
+printf 'PASS Native IMU library: %s/build/day3b/libevs_imu.so\n' "$root"

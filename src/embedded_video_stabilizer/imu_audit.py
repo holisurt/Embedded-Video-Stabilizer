@@ -127,6 +127,16 @@ def audit_run(path: Path) -> tuple[dict, list[dict]]:
     if imu_metrics and counts["active"] != imu_metrics["intervals_at_or_over_10ms"]:
         raise ValueError(f"Active-window replay counts disagree in {path}")
     phases = phase_latency(decisions, camera_window[-1] if camera_window else None)
+    dispatch_path = path / "imu-dispatch.csv"
+    dispatch_active = None
+    if active and dispatch_path.is_file():
+        ready = {row["sample_id"]: int(row["ready_ns"]) for row in imu}
+        delays = [int(row["consumer_dequeued_ns"])-int(row["read_complete_ns"]) for row in rows(dispatch_path)
+                  if active[0] <= ready[row["sample_id"]] <= active[1]]
+        dispatch_active = {
+            "samples": len(delays), "timing": percentiles_ns(delays),
+            "max_ms": max(delays)/1e6 if delays else None, "at_least_50_ms": sum(d >= 50_000_000 for d in delays),
+        }
     return {
         "command": ex["command"], "source_revision": ex["git"]["revision"], "manifest_sha256": day3.digest(manifest),
         "fit_manifest_sha256": ex["inputs"]["fit_manifest_sha256"], "library_sha256": ex["inputs"]["library_sha256"],
@@ -146,6 +156,11 @@ def audit_run(path: Path) -> tuple[dict, list[dict]]:
         "active_burst_timing": imu_metrics.get("read_time"),
         "sensor_csv_drops": imu_metrics.get("active_queue_drops"),
         "camera_copy_max_ns": accounting.get("max_camera_copy_ns"), "health": metrics["health"],
+        "imu_backend": metrics.get("imu_backend", "python"), "gpu_dispatch": metrics.get("gpu_dispatch", "inline"),
+        "camera_queue_peak": metrics.get("capture_queue_peak"), "imu_queue_peak": metrics.get("imu_queue_peak"),
+        "gpu_work_queue": metrics.get("gpu_work_queue"), "native_imu_fifo": metrics.get("native_imu_fifo"),
+        "frame_accounting_complete": accounting.get("complete_accounting"),
+        "active_dispatch": dispatch_active,
         "trace_timing": {
             "gc_events_at_or_above_0_5_ms": len(gc_events) if gc_events is not None else None,
             "kernel_sched_schedstats": metrics.get("kernel_sched_schedstats"),

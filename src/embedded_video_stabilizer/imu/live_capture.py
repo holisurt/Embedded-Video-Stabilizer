@@ -100,7 +100,8 @@ def observation_writer(writer, batch: bool, *, batch_trace=None):
 
 
 @contextmanager
-def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False, *, detailed_timing: bool = False):
+def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False, *, detailed_timing: bool = False,
+               native_library: Path | None = None):
     with ExitStack() as stack:
         stream = stack.enter_context((target / "imu.csv").open("x", newline=""))
         batch_trace = None
@@ -124,9 +125,16 @@ def logged_imu(target: Path, settings: dict, timing: bool, batch: bool = False, 
                       observation.read_complete_ns, *observation.raw_counts, *observation.omega_rad_s,
                       status, *details))
 
-            with Mpu6050Source(bus=int(settings["device"].rsplit("-", 1)[-1]),
-                               address=int(settings["i2c_address"], 0), observe=record,
-                               timing=record if timing else None, detailed_timing=detailed_timing) as source:
+            source_settings = dict(bus=int(settings["device"].rsplit("-", 1)[-1]),
+                                   address=int(settings["i2c_address"], 0), observe=record,
+                                   timing=record if timing else None, detailed_timing=detailed_timing)
+            if native_library is None:
+                imu = Mpu6050Source(**source_settings)
+            else:
+                from embedded_video_stabilizer.imu.native_mpu6050 import NativeMpu6050Source
+
+                imu = NativeMpu6050Source(native_library, **source_settings)
+            with imu as source:
                 yield source
 
 

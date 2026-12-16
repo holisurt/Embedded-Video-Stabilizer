@@ -94,3 +94,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - B04.1 PASS on Pi. B04.2 FAIL on the zero-invalid-frame gate at `7779c69`, with 238/240 GPU completions, zero drops and 29.77777 steady GPU FPS. Both original manifests and the operator archive match. Active gaps affected source frames 61 and 67. The two long post-read spans at 875 and 900 had no overlapping logged warp call.
 - Host audit separates 13 whole-CSV gaps, four active-window gaps and 12 gaps in the received pose stream. The 223 streaming frames had sensor-to-GPU completion P99 556.109 ms. The 15 shutdown frames had P99 941.810 ms. Operator comparison is ready with opt-in detailed timing and matched 8-second controls.
 - Host regression PASS with 55 unit tests, 28 integration tests, three native CTests and SystemC. Phase 3A CPU parity remains exact. B04.3 is BLOCKED pending diagnostic review and a passing controlled B04.2 retry. [Investigation and operator commands](reports/handoff/D3B-B04-IMU-DIAG.md)
+
+## D3B-B04-FIX-001
+
+- Host matrix audit PASS. All 82 payloads across eight manifests and the archive copies match. The six runs contain 25 active gaps, and all 17 invalid frames align to mapped IMU gaps. GPU-on has a 195.341 ms recovery burst and 197.051 ms consumer delay for IMU sample 847.
+- FIX-B at `67eb380` adds an opt-in 18-entry GPU FIFO with independent EGL ownership, explicit overflow and cancellation accounting. FIX-A adds a separately selectable C++17 MPU6050 polling worker and Python relay. FIX-C identifies a camera entry-to-first-callback period of 604–666 ms and documents a future pre-arm experiment.
+- Host PASS for 56 unit tests, 30 integration tests, four native contracts, SystemC and Phase 3A replay with zero pose/warp deltas. Pi comparisons and offset validity are UNVERIFIED. B04.2 remains FAIL. Stationary confirmation and 60-second screening precede B04.3. [Operator matrix and gates](reports/handoff/D3B-B04-FIX-001.md)
