@@ -4,16 +4,18 @@ The accepted Phase 3A Prototype V1 checkpoint is `32e461dadf80f04113a6762410953a
 
 ## Roadmap and acceptance
 
+Phase 3B closed PASS for 540p30 Experimental Live Roll and HDMI. The owner-reported final demo delivered all 600 preview frames with zero drops and reduced roll RMS by 65.0007%. [Final handoff and evidence scope](../reports/handoff/D3B-CLOSE-001.md)
+
 | Task | State and gate |
 | --- | --- |
 | D3B-B01 streaming | PASS on host. Bounded roll streaming, timestamp support, segment recovery and Phase 3A smoothing parity. |
 | D3B-B02 recorded replay | PASS on host. Sealed held-out recording, exact lineage, CPU trajectory and warp parity, and independent visual metrics. |
 | D3B-B03 native GPU replay | PASS on the Pi. Recorded-data parity and unpaced/recorded-timestamp-paced trials accepted. [Closeout](../reports/handoff/D3B-B03-CLOSE.md) |
-| D3B-B04 experimental live roll | B04.1, formal native B04.2 and 60-second stationary screen PASS. The historical B04.2 FAIL is preserved. Native raw timing PASS at −3 ms. Matched live GPU timing and native B04.3 remain blocked pending the stationary control pair and Technical Lead review. [Native GPU protocol](../reports/handoff/D3B-NATIVE-GPU-001.md) |
-| D3B-B05 HDMI | PLANNED. Processed diagnostic, stabilized and RAW/STABILIZED preview, operator controls, preview drops and independent physical display confirmation. |
-| D3B-B06 live recording | PLANNED. Hardware H.264 from the processed output, equal-crop paired evidence with common source IDs, timing, encoder cadence, memory and thermal accounting. |
-| D3B-B07 latency | PLANNED after the reference passes. Compare a separately labelled 5-frame lookahead at unchanged strength and crop against 15 frames. |
-| D3B-B08 720p30 | PLANNED after 540p correctness and performance. Review camera geometry and timing equivalence or prepare an explicit new calibration verification. |
+| D3B-B04 experimental live roll | PASS. Pi stationary, native timing and paired headless moving GPU evaluation accepted at −3 ms. The historical B04.2 FAIL is preserved. [Native GPU protocol](../reports/handoff/D3B-NATIVE-GPU-001.md) |
+| D3B-B05 HDMI | PASS for the owner-accepted paired RAW/STABILIZED HDMI demo. Physical display latency remains unmeasured. |
+| D3B-B06 live recording | PASS for actual GPU output and equal-crop evaluation with paired source IDs. Hardware H.264 encodes the two retained streams sequentially after the capture window. |
+| D3B-B07 latency | Deferred. The accepted profile uses 15-frame lookahead. |
+| D3B-B08 720p30 | Deferred. The closure applies to 540p30. |
 
 Live reference targets are approximately 30 measured processed FPS, ≤5% invalid area per frame, ≥15% roll RMS reduction on a fresh held-out physical recording, complete accounting, bounded memory, verified H.264, operator-confirmed processed HDMI, no new throttle/undervoltage flags and a temperature below 70 °C. Callback-to-submission and physical display latency require their own measurements.
 

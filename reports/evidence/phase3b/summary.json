@@ -1,0 +1,56 @@
+{
+  "phase": "3B",
+  "acceptance": "PASS",
+  "scope": "Experimental Live Roll, Raspberry Pi 4, 960x540 at nominal 30 FPS with paired HDMI preview",
+  "final_hdmi_demo": {
+    "provenance": "Project owner-reported acceptance and metrics supplied in the Phase 3B closeout request",
+    "software_revision": "914452f5cb562bb441ba8f2c2145a9ad0626ac76",
+    "sealed_demo_and_evaluate_demo_available_for_local_verification": false,
+    "width_px": 960,
+    "height_px": 540,
+    "nominal_fps": 30,
+    "reported_processing_fps": 30.0127,
+    "preview_frames_written": 600,
+    "preview_frames_expected": 600,
+    "preview_dropped_frames": 0,
+    "roll_rms_reduction_percent": 65.0007,
+    "frozen_camera_imu_offset_ns": -3000000,
+    "imu_max_interval_ms": 9.32,
+    "sensor_to_pipe_mean_latency_ms": 579.36,
+    "feature_displacement_rms_increase_percent": 24.94,
+    "physical_display_latency_ms": null,
+    "final_stationary_phase": "Imperfect"
+  },
+  "previously_verified_headless": {
+    "software_revision": "3bc8010865f649c1ae44ebfa0b61f636ed0de36d",
+    "evaluation_manifest_sha256": "b9a2e1eec3f96da06f54cabf9d0490e57a558774e61d24388d3438fa5b189e5d",
+    "gpu_completed_frames": 600,
+    "steady_processing_fps": 30.022362157995627,
+    "imu_max_interval_ms": 6.161259,
+    "roll_rms_deg_per_frame_raw_stabilized": [
+      0.7256891764499198,
+      0.16076895430276797
+    ],
+    "roll_rms_reduction_fraction": 0.7784603112185693
+  },
+  "previously_verified_failed_hdmi_preview": {
+    "acceptance": "FAIL",
+    "software_revision": "3bc8010865f649c1ae44ebfa0b61f636ed0de36d",
+    "manifest_sha256": "855729b82cf89cc14431c1b98b44658c22b9c07f369a7ca5d74560b37559152d",
+    "gpu_completed_frames": 600,
+    "preview_frames_written": 104,
+    "preview_dropped_frames": 496
+  },
+  "verified_headless_and_failed_preview_source_manifests": {
+    "baseline": "389b5a7e1e295fe4d45d2a03c67d6abc1ef2e24bd271df229583450cbec4c415",
+    "reference": "a4a768899ac181592acf537618c3efa59a3708c5b1bf4476a6a2c8905d5ef65e",
+    "motion": "9e1ee2d962d9f65baa3a10c4d8a927f3117975eca30e760f2a22e294cdbd45fe",
+    "verify-motion": "35af38fa50c694ea92e045e8307c141e6257aa8d0b28e16c42a80027e7d0f45d",
+    "quality": "0ee7f5e607c3a972fd6964a9cb3a3946d009402b4ba3b722342182404b0166ff",
+    "evaluate": "b9a2e1eec3f96da06f54cabf9d0490e57a558774e61d24388d3438fa5b189e5d",
+    "preview-stationary": "855729b82cf89cc14431c1b98b44658c22b9c07f369a7ca5d74560b37559152d"
+  },
+  "verified_files_in_original_headless_and_failed_preview_workset": 91,
+  "raw_timing_qualification_manifest_sha256": "8a7b7e4554e48604f97f7ca5190089cda0d36de052aa5a0dd10c0c0b676492f8",
+  "preview_review_scope_sha256": "db33d3fffec39a484e98292fddd748573e48d852964eb14237fb7aae16d5ffc5"
+}

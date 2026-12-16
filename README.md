@@ -43,6 +43,12 @@ The Pi passed the three 30-second headless profiles and a 120-second 720p30 diag
 
 [Day 2+ commands](docs/DAY2X.md) reproduce the source audit, analytic replay suite, optional libyuv conversion and supervised Pi tests. The Balanced motion settings and the pre-rig calibration guard are preserved.
 
+## Phase 3B live roll and HDMI · PASS
+
+The project owner accepted the Raspberry Pi 4 Experimental Live Roll demo at 540p30. The final HDMI workload ran at 30.0127 FPS, wrote all 600 preview frames to the FFplay pipe with zero drops, and reduced roll RMS by 65.0007%. The native IMU offset was −3 ms and the maximum IMU interval was 9.320 ms. Mean sensor-to-pipe latency was 579.36 ms. [Final handoff](reports/handoff/D3B-CLOSE-001.md) · [Compact evidence](reports/evidence/phase3b/)
+
+Phase 3B covers roll only. Feature displacement RMS increased by 24.94%, the final stationary phase was imperfect, and physical display latency was unmeasured. The final demo figures are owner-reported. The compact evidence preserves the manifest references for the verified headless runs and original failed HDMI preview.
+
 ## Repository guide
 
 | Path | Contents |
