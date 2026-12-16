@@ -3,6 +3,7 @@
 from contextlib import contextmanager, redirect_stdout
 import fcntl
 from io import StringIO
+import json
 import os
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -163,6 +164,17 @@ class PreviewPipeTest(TestCase):
 
 
 class PreviewContinuationTest(TestCase):
+    def test_review_command_emits_scope_without_hardware(self):
+        result = {"preview_scope_sha256": "reviewed scope"}
+        with patch("sys.argv", ["native_live", "preview-review", "--workset", "/work", "--confirmed", "/confirmed",
+                                "--timing", "/timing", "--suite", "/new", "--accepted-headless", "/prior"]), \
+                patch.object(native_live, "approved_inputs", return_value=({}, {}, {})), \
+                patch.object(release, "review", return_value=result), patch.object(day3, "require_pi") as hardware, \
+                redirect_stdout(StringIO()) as stdout:
+            self.assertEqual(native_live.main(), 0)
+            self.assertEqual(json.loads(stdout.getvalue()), result)
+            hardware.assert_not_called()
+
     def test_runtime_scope_rejects_protected_file_change(self):
         with TemporaryDirectory() as name:
             root = Path(name)

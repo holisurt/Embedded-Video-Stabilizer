@@ -3,6 +3,7 @@
 import argparse
 from contextlib import nullcontext
 from itertools import pairwise, zip_longest
+import json
 from pathlib import Path
 import shutil
 import subprocess

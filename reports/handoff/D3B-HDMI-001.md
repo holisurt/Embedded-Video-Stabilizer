@@ -34,7 +34,7 @@ A Linux x86_64 host benchmark sent 90 frames per case at a target 30 Hz, with a 
 
 The results demonstrate a sender bottleneck independent of display, decoder and GPU. The deliberately slow reader also establishes a real downstream throughput limit, reflected in bounded whole-frame drops. The probe does not determine the Pi FFplay consumption rate or display cadence.
 
-A separate 600-frame host control used a 4 KiB pipe with the fast reader and ran at 30.002 offered FPS. It delivered all 600 complete frames, exactly 622,080,000 bytes and zero fragments or drops. The largest producer submit took 0.951 ms in that run. Host smoke passed 88 unit tests, 31 integration tests and SystemC. All four native CTests passed. Regenerated Phase 3A offline and B03 host CPU/EGL replays passed with 600 frames, zero CPU quaternion/warp coefficient deltas, 100% host GPU mask agreement and unchanged host image-rotation reduction of 43.278712% on that older Phase 3A clip.
+A separate 600-frame host control used a 4 KiB pipe with the fast reader and ran at 30.002 offered FPS. It delivered all 600 complete frames, exactly 622,080,000 bytes and zero fragments or drops. The largest producer submit took 0.951 ms in that run. Host smoke passed 89 unit tests, 31 integration tests and SystemC. All four native CTests passed. Regenerated Phase 3A offline and B03 host CPU/EGL replays passed with 600 frames, zero CPU quaternion/warp coefficient deltas, 100% host GPU mask agreement and unchanged host image-rotation reduction of 43.278712% on that older Phase 3A clip.
 
 ```bash
 PYTHONPATH=src python3 scripts/benchmark_preview_pipe.py --frames 90 --pipe-bytes 4096
