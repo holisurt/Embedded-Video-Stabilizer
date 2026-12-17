@@ -69,3 +69,15 @@ C03 uses the existing native-rate quaternion integrator, frame-time interpolatio
 ### ADR-30 Pre-encode GLES parity against the fixed C03 reference
 
 C04 checks the C03 CPU source against its audited commit and reads the sealed C03 pose ledger. CPU rectification, clipped ±15-frame smoothing and center crop are shared. The native Day 2 GLES renderer uses the same warp request. Color is scored on common valid pixels, while geometric and final validity masks are scored independently over all pixels. Host llvmpipe verifies the offline path. Pi V3D parity and timing remain unmeasured. [Predeclared numerical limits](DAY3C_C04.md)
+
+### ADR-31 Paced synthetic XYZ headless replay
+
+C05 uses the Phase 3B bounded decoder and hardware encoder with C03's frame-time
+quaternions and clipped lookahead window. Release input on the sealed
+synthetic video PTS schedule. Apply C04's V3D warp and preserve frame ID and
+PTS through hardware H.264 output. Use the full host XYZ seal and accepted
+Pi C04 binary provenance as entry gates. Score the actual pre-encode frames
+against C03 after the measured window. Use the GPU validity mask directly for
+the fully supported rectified fixture and check equality against C04's full
+validity calculation on every frame. Accepted physical C02 calibration remains
+a prerequisite for measured XYZ. [C05 validation](DAY3C_C05.md)

@@ -155,3 +155,7 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## D3C-C04 · Offline CPU/GLES warp parity
 
 - **HOST SYNTHETIC PARITY PASS.** C03 CPU reference `6ccf5d9c9d42e10fdb22b8eda439063f9b3606a9` reproduces the audited manifest byte for byte. On llvmpipe, all 390 frames passed pre-encode parity, including all 150 XYZ frames. XYZ MAE was 0.172 levels, maximum was 5, and final and geometric masks each differed at 11 of 77,760,000 pixel-frame positions. Pi V3D parity and timing remain unmeasured. [Results, worst frames and reproduction](reports/handoff/D3C-C04.md)
+
+## D3C-C05 · Paced synthetic XYZ headless replay
+
+- **PI SYNTHETIC REPLAY PASS.** The full sealed host C03 XYZ clip ran on Pi 4 with the accepted C04 V3D library and mem2mem H.264 encoder. All 150 pre-encode frames passed C04 parity and all 150 decoded frames matched source ID and PTS. No drops. Input cadence was 30.000 fps and steady submission was 29.999 fps. Steady lookahead and processing-to-pipe P95 were 500.003 and 20.753 ms. EOF flushed 15 frames. The source and result SHA-256 seals were verified. C02 calibration remains FAIL. [Handoff, earlier cadence failures and reproduction](reports/handoff/D3C-C05.md)
