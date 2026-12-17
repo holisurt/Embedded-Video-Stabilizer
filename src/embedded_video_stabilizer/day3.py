@@ -18,7 +18,7 @@ import cv2
 import numpy as np
 
 from embedded_video_stabilizer import temporary_rig as roll
-from embedded_video_stabilizer.capture import CameraSource
+from embedded_video_stabilizer.capture import CameraFrame, CameraSource
 from embedded_video_stabilizer.encode.i420 import I420Converter
 from embedded_video_stabilizer.imu.live_capture import logged_imu, stationary_window, validate_stationary_window
 from embedded_video_stabilizer.recording import profile_git_state, read_json, write_json
@@ -168,7 +168,8 @@ def checked_evidence(path: Path, name: str, *, current_revision: bool = False) -
     return sha256(manifest.encode()).hexdigest()
 
 
-def preflight(target: Path) -> dict:
+def preflight(target: Path, *, verify_transform: bool = False,
+              observe: Callable[[CameraFrame], None] | None = None) -> dict:
     model = require_pi()
     tools = ("ffmpeg", "ffprobe")
     missing = [tool for tool in tools if not shutil.which(tool)]
@@ -196,9 +197,13 @@ def preflight(target: Path) -> dict:
     with (target / "frames.csv").open("x", newline="") as stream:
         writer = csv.writer(stream)
         writer.writerow(roll.CAM_HEADER)
-        camera_and_imu = roll.preflight(0, observe=lambda frame, status: writer.writerow(
-            roll.camera_observation_row(frame, status),
-        ))
+
+        def record(frame: CameraFrame, status: str) -> None:
+            writer.writerow(roll.camera_observation_row(frame, status))
+            if observe is not None:
+                observe(frame)
+
+        camera_and_imu = roll.preflight(0, observe=record, verify_transform=verify_transform)
     print("CUE CAPTURE_FINISHED", flush=True)
     result = {"model": model, "architecture": platform.machine(), "fan_off_operator_confirmed": True,
               "camera_and_imu": camera_and_imu, "encoder_inventory": "h264_v4l2m2m /dev/video11",

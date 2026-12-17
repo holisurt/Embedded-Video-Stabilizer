@@ -50,7 +50,8 @@ def camera_observation_row(frame: CameraFrame, status: str) -> tuple:
             frame.host_observation_ns, frame_pts_ns(frame.frame_id, FPS), status, frame.scaler_crop)
 
 
-def preflight(rotate: int, *, observe: Callable[[CameraFrame, str], None] | None = None) -> dict:
+def preflight(rotate: int, *, observe: Callable[[CameraFrame, str], None] | None = None,
+              verify_transform: bool = False) -> dict:
     from smbus2 import SMBus
 
     with SMBus(1) as bus:
@@ -58,7 +59,8 @@ def preflight(rotate: int, *, observe: Callable[[CameraFrame, str], None] | None
     if who != 0x68:
         raise RuntimeError(f"Unexpected MPU6050 WHO_AM_I 0x{who:02x}")
     with CameraSource(SIZE, fps=FPS, capacity=24, rotate_180=rotate == 180,
-                      observe=observe if observe is not None else lambda *_args: None, limit_frames=15) as camera:
+                      observe=observe if observe is not None else lambda *_args: None, limit_frames=15,
+                      verify_transform=verify_transform) as camera:
         count = 0
         previous = None
         for frame in camera.frames():
@@ -81,8 +83,10 @@ def capture_into(
     expected_camera: dict | None = None, provenance: dict | None = None,
     native_library: Path | None = None, capture_label: str = LABEL,
     check_health: Callable[[], None] | None = None, stop: Event | None = None,
+    seconds: int | None = None, cues: dict[int, str] | None = None,
 ) -> dict:
-    """Capture into a caller-owned fresh directory using the 540p roll profile."""
+    """Capture into a caller-owned fresh directory using the 540p camera and IMU profile."""
+    seconds = SECONDS if seconds is None else seconds
     config = roll_config()
     with ExitStack() as stack:
         handle = stack.enter_context((target / "frames.csv").open("x", newline=""))
@@ -112,10 +116,11 @@ def capture_into(
         encoder = stack.enter_context(HardwareEncoder(target / "raw.mp4", SIZE, fps=FPS,
                                                       bitrate=config["encode"]["bitrate_bps"]))
         camera = stack.enter_context(CameraSource(SIZE, fps=FPS, capacity=24, rotate_180=rotate == 180,
-                                                 observe=record, limit_frames=SECONDS*FPS,
+                                                 observe=record, limit_frames=seconds*FPS,
                                                  verify_transform=native_library is not None))
         count = 0
-        cues = {0: "START_STATIONARY", 4*FPS: "BEGIN_GENTLE_ROLL", 16*FPS: "STOP_MOTION"}
+        if cues is None:
+            cues = {0: "START_STATIONARY", 4*FPS: "BEGIN_GENTLE_ROLL", 16*FPS: "STOP_MOTION"}
         previous = None
         signature = None
         for frame in camera.frames():
@@ -134,8 +139,8 @@ def capture_into(
             encoder.submit(frame.pixels)
             count += 1
             previous = frame
-        if count != SECONDS*FPS or camera.captured != count or camera.dropped:
-            raise RuntimeError("Incomplete 20-second camera capture")
+        if count != seconds*FPS or camera.captured != count or camera.dropped:
+            raise RuntimeError(f"Incomplete {seconds}-second camera capture")
         # Leave IMU coverage beyond the last exposure for either sign of the offset.
         deadline = monotonic() + 0.35
         while monotonic() < deadline:
@@ -159,7 +164,7 @@ def capture_into(
     if native_library is not None:
         metadata["native_imu_fifo"] = {"capacity": imu.native_capacity, "peak": imu.native_peak,
                                         "overflow": imu.native_overflow}
-    take = read_take(target, purpose, metadata=metadata, capture_label=capture_label)
+    take = read_take(target, purpose, metadata=metadata, capture_label=capture_label, seconds=seconds)
     padding_ns = OFFSET_RANGE_NS if purpose == "calibration" else 0
     offset_ns = provenance.get("offset_ns", 0) if provenance is not None else 0
     left, right, a, b = covered_section(take, padding_ns, offset_ns)
@@ -219,11 +224,13 @@ def imu_sections(timestamps, statuses) -> tuple[tuple[int, int], ...]:
     return tuple(spans)
 
 
-def read_take(path: Path, purpose: str, *, metadata: dict | None = None, capture_label: str = LABEL) -> Take:
+def read_take(path: Path, purpose: str, *, metadata: dict | None = None, capture_label: str = LABEL,
+              seconds: int | None = None) -> Take:
+    seconds = SECONDS if seconds is None else seconds
     meta = read_json(path / "capture.json") if metadata is None else metadata
     if (meta["status"] != capture_label or meta["purpose"] != purpose or meta["size"] != list(SIZE)
-            or meta["fps"] != FPS or meta["frames"] != SECONDS*FPS):
-        raise ValueError(f"Expected an independent 20-second {purpose} take at 540p30")
+            or meta["fps"] != FPS or meta["frames"] != seconds*FPS):
+        raise ValueError(f"Expected an independent {seconds}-second {purpose} take at 540p30")
     video = list(rows(path / "frames.csv"))
     if len(video) != meta["frames"]:
         raise ValueError("Camera CSV frame count differs from the verifier")

@@ -55,3 +55,7 @@ The operator's accepted Raspberry Pi 4 replay at `34d6fd8` used V3D 4.2.14.0, EG
 ## HDMI evidence for native Experimental Live Roll
 
 At the previously tested native live checkpoint `3bc8010`, the operator reported RAW and STABILIZED panels visible on an enabled HDMI-A-2 output with a 1920×1080 mode and Pi FFplay 7.1.6. The stationary preview workload failed the software pipe gate at 104/600 frames. GPU processing retained 600/600 frames. Motion smoothness and display latency remain unverified. [Evidence and next operator check](../reports/handoff/D3B-HDMI-001.md)
+
+## Day 3C accepted Prototype V1 camera geometry
+
+The operator accepted C01 on the Pi. Strict SSH verification matched all five validation payloads. The sealed model records the 0° transform, 960×540 XRGB8888 main stream with 3840-byte stride, 1920×1080 10-bit sensor mode and ScalerCrop (688, 700, 1920, 1080). Holdout RMS was 0.2657297 px. C02 uses this camera signature and the established native MPU6050 path. C02 concurrent acquisition, rigid rotational extrinsics and effective time offset remain UNVERIFIED pending the operator experiment. [C01 seal and C02 protocol](DAY3C_C02.md)

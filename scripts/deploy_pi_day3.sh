@@ -4,8 +4,8 @@ set -euo pipefail
 root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
 cd -- "$root"
 
-if [[ $# -lt 1 || $# -gt 3 || ! "$1" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ || ${3:-} != "" && ${3:-} != --native && ${3:-} != --lan && ${3:-} != --c01 ]]; then
-    printf 'BLOCKED Usage: %s user@confirmed-host [full-commit-sha [--native|--lan|--c01]]\n' "$0" >&2
+if [[ $# -lt 1 || $# -gt 3 || ! "$1" =~ ^[a-zA-Z0-9_-]+@[a-zA-Z0-9.-]+$ || ${3:-} != "" && ${3:-} != --native && ${3:-} != --lan && ${3:-} != --c01 && ${3:-} != --c02 ]]; then
+    printf 'BLOCKED Usage: %s user@confirmed-host [full-commit-sha [--native|--lan|--c01|--c02]]\n' "$0" >&2
     exit 2
 fi
 endpoint=$1
@@ -31,11 +31,16 @@ if [[ ${3:-} == --lan ]]; then
     git cat-file -e "$revision:scripts/lan_roll_preview.py"
     paths+=(scripts/lan_roll_preview.py)
 fi
-if [[ ${3:-} == --c01 ]]; then
+if [[ ${3:-} == --c01 || ${3:-} == --c02 ]]; then
     git cat-file -e "$revision:scripts/day3c_intrinsics.py"
     git cat-file -e "$revision:scripts/c01_model.py"
     git cat-file -e "$revision:scripts/c01_preview.py"
     paths+=(scripts/day3c_intrinsics.py scripts/c01_model.py scripts/c01_preview.py)
+fi
+if [[ ${3:-} == --c02 ]]; then
+    git cat-file -e "$revision:scripts/day3c_extrinsics.py"
+    git cat-file -e "$revision:scripts/c02_rotation.py"
+    paths+=(native scripts/day3c_extrinsics.py scripts/c02_rotation.py)
 fi
 
 connector=(ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6 "$endpoint")

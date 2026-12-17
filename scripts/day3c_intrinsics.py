@@ -6,6 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 from shutil import copyfile
+from subprocess import SubprocessError
 from sys import maxsize
 from threading import Condition, Event, Thread
 from typing import Callable
@@ -246,18 +247,18 @@ def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
     return {"acceptance": "PASS", "selected_views": len(slots), "attempts": len(records)}
 
 
-def checked_bundle(path: Path, command: str) -> str:
+def checked_bundle(path: Path, command: str, *, protocol: str = PROTOCOL) -> str:
     manifest = path / "SHA256SUMS"
     if not manifest.is_file():
-        raise day3.Blocked(f"Missing sealed C01 {command} evidence at {path}")
+        raise day3.Blocked(f"Missing sealed {command} evidence at {path}")
     if any(item.is_symlink() for item in path.rglob("*")):
-        raise ValueError("C01 bundles require local regular payloads")
+        raise ValueError("Sealed bundles require local regular payloads")
     if manifest.read_text(encoding="utf-8") != day3.evidence_manifest(path):
-        raise ValueError(f"C01 SHA-256 mismatch at {path}")
+        raise ValueError(f"Evidence SHA-256 mismatch at {path}")
     run = read_json(path / "experiment.json")
-    if (run["protocol"] != PROTOCOL or run["command"] != command
+    if (run["protocol"] != protocol or run["command"] != command
             or read_json(path / "outcome.json")["acceptance"] != "PASS"):
-        raise day3.Blocked(f"A PASS C01 {command} bundle is required at {path}")
+        raise day3.Blocked(f"A PASS {command} bundle is required at {path}")
     return day3.digest(manifest)
 
 
@@ -487,10 +488,10 @@ def validate_intrinsics(target: Path, capture: Path, fit_path: Path) -> dict:
     return outcome(report)
 
 
-def execute(target: Path, command: str, action: Callable[[Path], dict]) -> int:
+def execute(target: Path, command: str, action: Callable[[Path], dict], *, protocol: str = PROTOCOL) -> int:
     target.mkdir(parents=True, exist_ok=False)
     write_json(target / "experiment.json", {
-        "protocol": PROTOCOL, "command": command, "git": profile_git_state(),
+        "protocol": protocol, "command": command, "git": profile_git_state(),
         "started_utc": datetime.now(timezone.utc).isoformat(),
         "opencv_version": cv2.__version__, "numpy_version": np.__version__,
     })
@@ -498,7 +499,7 @@ def execute(target: Path, command: str, action: Callable[[Path], dict]) -> int:
         summary = action(target)
     except (day3.Blocked, FileNotFoundError, ModuleNotFoundError, PermissionError) as error:
         summary = {"acceptance": "BLOCKED", "reason": day3.error_description(error)}
-    except (OSError, RuntimeError, ValueError, KeyError, TypeError, cv2.error, KeyboardInterrupt) as error:
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError, cv2.error, SubprocessError, KeyboardInterrupt) as error:
         summary = {"acceptance": "FAIL", "reason": day3.error_description(error)}
     write_json(target / "outcome.json", summary)
     (target / "SHA256SUMS").write_text(day3.evidence_manifest(target), encoding="utf-8")
