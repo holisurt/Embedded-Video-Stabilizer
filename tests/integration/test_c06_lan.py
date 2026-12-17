@@ -9,7 +9,6 @@ from unittest.mock import patch
 import numpy as np
 
 from embedded_video_stabilizer.replay_prefetch import ReplayDecoder
-from embedded_video_stabilizer.stab.warp import WarpRequest, center_zoom, warp_cpu
 from scripts import day3c_headless as c05, day3c_lan as c06, lan_roll_preview
 
 
@@ -36,7 +35,7 @@ class C06LanTest(TestCase):
         self.assertEqual(reordered["receiver_out_of_order_pts"], 1)
         self.assertIsNone(c06.mapped_id(4501, 4500, tx_base))
 
-    def test_pair_crop_stabilized_content_and_order(self):
+    def test_pair_preserves_raw_and_stabilized_content_and_order(self):
         class Encoder:
             def submit(self, frame):
                 self.frame = frame.copy()
@@ -50,10 +49,9 @@ class C06LanTest(TestCase):
             raw = rng.integers(0, 256, (size[1], size[0], 4), dtype=np.uint8)
             stabilized = rng.integers(0, 256, raw.shape, dtype=np.uint8)
             rectified, panel = render.prefetch_pair(raw)
-            render.submit(stabilized, c05.InputFrame(0, rectified, 0, 0, 0, 0, paired_pixels=panel))
-            left = encoder.frame[:, :size[0], :3]
-            expected, _ = warp_cpu(raw[..., :3].copy(), WarpRequest(size, center_zoom(size, c05.ZOOM)))
-            np.testing.assert_array_equal(left, expected)
+            render.pixels[0] = stabilized
+            render.submit(render.pixels[0], c05.InputFrame(0, rectified, 0, 0, 0, 0, paired_pixels=panel))
+            np.testing.assert_array_equal(encoder.frame[:, :size[0]], raw)
             np.testing.assert_array_equal(encoder.frame[:, size[0]:], stabilized)
 
     def test_prefetch_keeps_paired_pixels_associated_with_each_frame(self):

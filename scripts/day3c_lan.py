@@ -25,7 +25,6 @@ from embedded_video_stabilizer.recording import (
     profile_git_state, read_json, rows, write_json, write_rows,
 )
 from embedded_video_stabilizer.replay_prefetch import ReplayDecoder
-from embedded_video_stabilizer.stab.warp import WarpRequest, center_zoom
 from embedded_video_stabilizer.telemetry import intervals, percentiles_ns, pi_health
 from scripts import day3c_headless as c05
 
@@ -81,18 +80,15 @@ class LanRender(c05.RenderAndSubmit):
         self.paired = paired
         w, h = c05.SIZE
         if paired:
-            request = WarpRequest(c05.SIZE, center_zoom(c05.SIZE, c05.ZOOM))
-            y, x = np.indices((h, w), dtype=np.float64)
-            m = request.output_to_source
-            self.maps = cv2.convertMaps((x * m[0, 0] + m[0, 2]).astype(np.float32),
-                                        (y * m[1, 1] + m[1, 2]).astype(np.float32), cv2.CV_16SC2)
-            self.panel = np.empty((h, 2 * w, 4), dtype=np.uint8)
+            # The retained stabilized panel is a view of the exact composite passed to the encoder.
+            del self.pixels
+            self.panels = np.zeros((c05.COUNT, h, 2 * w, 4), dtype=np.uint8)
+            self.panels.fill(0)
+            self.pixels = self.panels[:, :, w:, :]
         self.compose_ns: list[int] = []
 
     def prefetch_pair(self, pixels):
-        rectified = self.upload_rectifier.apply(pixels)
-        cropped = cv2.remap(rectified, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        return rectified, cropped
+        return self.upload_rectifier.apply(pixels), pixels
 
     def prepare_upload(self, pixels):
         return pixels if self.paired else super().prepare_upload(pixels)
@@ -107,9 +103,9 @@ class LanRender(c05.RenderAndSubmit):
             w, _ = c05.SIZE
             if source.paired_pixels is None:
                 raise ValueError("Missing prepared RAW panel for paired XYZ frame")
-            np.copyto(self.panel[:, :w], source.paired_pixels)
-            np.copyto(self.panel[:, w:], stabilized)
-            stabilized = self.panel
+            panel = self.panels[source.frame_id]
+            np.copyto(panel[:, :w], source.paired_pixels)
+            stabilized = panel
         self.compose_ns.append(perf_counter_ns() - started)
         return self.encoder.submit(stabilized)
 
@@ -141,6 +137,7 @@ def send(args) -> dict:
             "encoded_size_px": size, "panel_size_px": c05.SIZE, "crop_zoom": c05.ZOOM,
             "lookahead_frames": c05.LOOKAHEAD, "opencv_threads": cv2.getNumThreads(),
             "rectification_boundary": "decode prefetch before admission" if paired else "after pose readiness",
+            "raw_panel": "original sealed source pixels, uncropped and unrectified" if paired else None,
             "udp": encoder.udp, "prefetch_capacity": c05.PREFETCH_CAPACITY, "encoder_application_queue": 0,
             "i420_backend": encoder.converter.backend, "bitrate_bps": encoder.bitrate,
             "ffmpeg_command": encoder.command(), "pi_health_before": health_before,
