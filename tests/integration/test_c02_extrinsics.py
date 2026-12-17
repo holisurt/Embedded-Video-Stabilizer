@@ -16,7 +16,7 @@ import numpy as np
 from embedded_video_stabilizer import day3, temporary_rig as roll
 from embedded_video_stabilizer.capture import CameraFrame
 from embedded_video_stabilizer.recording import frame_pts_ns, read_json, rows, write_json, write_rows
-from scripts import c01_model, day3c_extrinsics as c02
+from scripts import c01_model, day3c_cpu as c03, day3c_extrinsics as c02
 from scripts import day3c_intrinsics as c01
 from tests.unit.test_c02_rotation import D, K, R_CI, fixture
 
@@ -251,6 +251,15 @@ class C02ExtrinsicsTest(TestCase):
                                            "--frozen", str(fixed_fit), "--output", str(fixed_validation)]), 0)
                 self.assertEqual(read_json(fixed_validation / "extrinsics.json")["exposure_profile"],
                                  c02.exposure_profile(9000))
+
+                c03_input = c03.measured_replay(fixed_a, "estimate-a", accepted, fixed_validation)
+                self.assertEqual(c03_input.calibration.imu_to_camera_offset_ns, OFFSET)
+                self.assertEqual(c03_input.calibration.status, "measured")
+                self.assertEqual(c03_input.metadata["source"]["c02_validation_manifest_sha256"],
+                                 c02.c02_bundle(fixed_validation, "validate"))
+                self.assertEqual(len(c03.c03.frame_orientations(c03_input).timestamps_ns), SECONDS * roll.FPS)
+                with self.assertRaisesRegex(ValueError, "capture must match"):
+                    c03.measured_replay(a, "estimate-a", accepted, fixed_validation)
 
                 # Force five unaccepted poses, including one detected frame with a pose jump.
                 detected = detections[a / "raw.mp4"]

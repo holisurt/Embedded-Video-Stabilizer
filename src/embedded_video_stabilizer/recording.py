@@ -140,7 +140,7 @@ class ReplayDataset:
     max_frame_gap_ns: int
 
 
-def load_replay(dataset: Path, config: dict) -> ReplayDataset:
+def load_replay(dataset: Path, config: dict, *, allow_distorted: bool = False) -> ReplayDataset:
     metadata = read_json(dataset / "metadata.json")
     status = metadata.get("status")
     camera = config["camera"]
@@ -160,7 +160,8 @@ def load_replay(dataset: Path, config: dict) -> ReplayDataset:
             or integer(metadata["declared_lost_samples"], "Declared sample loss") != 0):
         raise ValueError("Replay requires matching dimensions and rate and zero declared losses")
     cal = load_calibration(dataset / "calibration.json", width=width, height=height, status=status)
-    cal.require_rectified()
+    if not allow_distorted:
+        cal.require_rectified()
     if metadata["session_id"] != cal.provenance.session_id:
         raise ValueError("Calibration and replay session provenance differ")
     imu_clock, cam_clock = parse_clock(metadata["imu_clock"]), parse_clock(metadata["camera_clock"])

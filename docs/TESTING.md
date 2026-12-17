@@ -20,6 +20,7 @@ Use `PASS`, `FAIL`, `BLOCKED`, `SKIPPED`, `UNVERIFIED` and `PLANNED` as describe
 | SYNCH | Recover injected positive and negative offsets within a fixture-specific tolerance. For real capture, use device clock evidence, timing quality and motion alignment residuals. | PASS synthetic. Real motion fit BLOCKED. |
 | QUAT | Verify known angles and axes, noncommuting updates, normalization and sign continuity. | PASS |
 | CPU-WARP | Verify project homography direction and crop on deterministic fixtures, including invalid regions. HOST-WARP checks the library only. | PASS |
+| C03-CPU-XYZ | Validate noncommuting XYZ, individual axes and stationary motion on decoded synthetic video. Inject signed offsets, broken sample lineage and invalid timestamps. Verify measured calibration rejection. | SYNTHETIC PASS. Measured replay awaits a C02 PASS validation. [Evidence](DAY3C_C03.md) |
 | GPU-WARP | Verify EGL/GLES backend/renderer and match CPU output within a documented workload tolerance. | UNVERIFIED homography. Context and shader readback PASS per operator. |
 | ENC-HW | Prove hardware input from GPU-processed frames, identify node/driver, then decode H.264 and check the warped content and timestamps. | UNVERIFIED processed-frame input. Standalone encoder PASS. |
 | PIPELINE | On the calibrated rig, record and replay synchronized metadata and produce decodable raw and stabilized outputs with accounted frame lineage. | BLOCKED |
