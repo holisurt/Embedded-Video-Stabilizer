@@ -122,3 +122,8 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - The project owner accepted the final Raspberry Pi 4 HDMI demo at 540p30 on the preview fix revision `914452f`. Reported results were 30.0127 FPS, 600/600 preview pipe writes, zero preview drops and 65.0007% roll RMS reduction. Native offset was −3 ms, maximum IMU interval was 9.320 ms, and mean sensor-to-pipe latency was 579.36 ms.
 - The result covers roll only. Feature displacement RMS increased 24.94%, the final stationary phase was imperfect, and physical display latency was unmeasured.
 - Preserved the six earlier headless PASS seals and the historical 104/600-frame HDMI preview FAIL. Verified 91 entries in those original manifests. The final `demo` and `evaluate-demo` sealed directories were unavailable locally at closeout, so their figures are recorded as owner-reported. Phase 3C has not started. [Final handoff](reports/handoff/D3B-CLOSE-001.md) · [Compact evidence](reports/evidence/phase3b/)
+
+## D3B-LAN-001 · Experimental Ethernet preview
+
+- Host PASS on `experiment/lan-roll-preview`. The 20-second synthetic UDP loopback muxed and decoded 600/600 frames with zero queue drops and zero missing PTS slots. Steady receiver filter cadence was 30.000 FPS. Host smoke, SystemC and four native CTests passed.
+- The 540p30 native IMU and V3D roll workload retains its approved parameters and guards. The LAN sender defaults to hardware H.264 and reports separate queue, mux and timing metrics. Pi hardware encoding, Ethernet delivery and presentation are UNVERIFIED. [Deployment and operator handoff](reports/handoff/D3B-LAN-001.md)

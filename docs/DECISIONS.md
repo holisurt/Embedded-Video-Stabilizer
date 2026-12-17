@@ -43,3 +43,7 @@ Accepted for host implementation. The staged native GPU CLI pins the approved ra
 ### ADR-25 Asynchronous HDMI pipe with explicit release continuation
 
 Use a bounded dedicated writer for FFplay rawvideo, finish a partial frame before starting another, and drop whole incoming composites when the queue is full. The preview software reports exact pipe accounting separately from HDMI presentation. Reuse the pinned accepted headless result only through the explicitly reviewed HDMI-only scope digest and unchanged protected runtime fingerprints. [HDMI release audit and protocol](../reports/handoff/D3B-HDMI-001.md)
+
+### ADR-26 LAN roll preview experiment
+
+Use one full-height paired composite and one live H.264 encoder, downstream of the existing matched native GPU callback. A bounded composition queue and the existing bounded preview writer isolate rawvideo pipe backpressure. Report FFmpeg mux counts, receiver filter counts and same-clock latency at their respective observation boundaries. The Ethernet workload has its own operator trial and evidence directory. [Operator handoff](../reports/handoff/D3B-LAN-001.md)
