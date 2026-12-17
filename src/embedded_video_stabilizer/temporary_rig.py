@@ -43,6 +43,7 @@ SMOOTHING_STRENGTH = 0.85
 CROP_ZOOM = 1.15
 LABEL = "experimental_temporary_rig_roll_only"
 CAM_HEADER = ("frame_id", "sequence", "sensor_ns", "exposure_us", "observed_ns", "container_pts_ns", "status", "scaler_crop")
+CAM_GAIN_HEADER = ("analogue_gain", "digital_gain")
 
 
 def camera_observation_row(frame: CameraFrame, status: str) -> tuple:
@@ -84,6 +85,7 @@ def capture_into(
     native_library: Path | None = None, capture_label: str = LABEL,
     check_health: Callable[[], None] | None = None, stop: Event | None = None,
     seconds: int | None = None, cues: dict[int, str] | None = None,
+    fixed_exposure_us: int | None = None, record_camera_gain: bool = False,
 ) -> dict:
     """Capture into a caller-owned fresh directory using the 540p camera and IMU profile."""
     seconds = SECONDS if seconds is None else seconds
@@ -91,13 +93,14 @@ def capture_into(
     with ExitStack() as stack:
         handle = stack.enter_context((target / "frames.csv").open("x", newline=""))
         writer = csv.writer(handle)
-        writer.writerow(CAM_HEADER)
+        writer.writerow(CAM_HEADER + CAM_GAIN_HEADER if record_camera_gain else CAM_HEADER)
         cue_file = stack.enter_context((target / "cues.csv").open("x", newline=""))
         cue_writer = csv.writer(cue_file)
         cue_writer.writerow(("cue", "terminal_boottime_ns", "frame_id", "sensor_ns"))
 
         def record(frame: CameraFrame, status: str) -> None:
-            writer.writerow(camera_observation_row(frame, status))
+            row = camera_observation_row(frame, status)
+            writer.writerow(row + (frame.analogue_gain, frame.digital_gain) if record_camera_gain else row)
 
         def cue(name: str, frame: CameraFrame | None = None) -> None:
             issued_ns = boottime_ns()
@@ -115,9 +118,10 @@ def capture_into(
             raise RuntimeError("Stationary startup interrupted")
         encoder = stack.enter_context(HardwareEncoder(target / "raw.mp4", SIZE, fps=FPS,
                                                       bitrate=config["encode"]["bitrate_bps"]))
+        exposure_options = {"fixed_exposure_us": fixed_exposure_us} if fixed_exposure_us is not None else {}
         camera = stack.enter_context(CameraSource(SIZE, fps=FPS, capacity=24, rotate_180=rotate == 180,
                                                  observe=record, limit_frames=seconds*FPS,
-                                                 verify_transform=native_library is not None))
+                                                 verify_transform=native_library is not None, **exposure_options))
         count = 0
         if cues is None:
             cues = {0: "START_STATIONARY", 4*FPS: "BEGIN_GENTLE_ROLL", 16*FPS: "STOP_MOTION"}

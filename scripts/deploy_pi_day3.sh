@@ -41,6 +41,9 @@ if [[ ${3:-} == --c02 ]]; then
     git cat-file -e "$revision:scripts/day3c_extrinsics.py"
     git cat-file -e "$revision:scripts/c02_rotation.py"
     paths+=(native scripts/day3c_extrinsics.py scripts/c02_rotation.py)
+    if git cat-file -e "$revision:scripts/c02_shutter.py" 2>/dev/null; then
+        paths+=(scripts/c02_shutter.py)
+    fi
 fi
 
 connector=(ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6 "$endpoint")

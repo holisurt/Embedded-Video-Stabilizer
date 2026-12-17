@@ -59,3 +59,5 @@ An upper-corner holdout retry may replace slots 01–02 of a sealed PASS acquisi
 ### ADR-28 Three-axis rotational extrinsics and effective timing
 
 Bind C02 to the accepted C01 validation seal, its distortion model and the matched camera signature. Use two headless native-IMU estimation takes with a new stationary bias per take and a new holdout captured after freezing. Estimate the proper rotation from IMU coordinates to camera coordinates from signed relative motions, with one common support set per take for all offset candidates. Use the effective offset convention `t_camera = t_imu + offset_ns`. Retain the raw frame and IMU ledgers, checkerboard pose tracking and per-offset residuals. Give C03 the sealed intrinsics and accepted C02 calibration after physical review. [Experiment and gates](DAY3C_C02.md)
+
+Bind C02 estimation and holdout to a common exposure profile. The validated 9 ms option preserves automatic analogue gain and records actual per-frame exposure and gain. Retain the original auto-exposure interpretation for historical captures and frozen estimates. [Fixed capture evidence and protocol](DAY3C_C02.md#fixed-9-ms-acquisition-profile)

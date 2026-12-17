@@ -1,5 +1,6 @@
 """C02 checkerboard pose tracking and three-axis rotation/time calibration."""
 
+from collections import deque
 from dataclasses import dataclass
 from math import ceil
 from typing import Iterable
@@ -69,40 +70,76 @@ class BoardPose:
     reversed_order: bool
 
 
+def pose_step(pose: BoardPose, previous: BoardPose) -> tuple[float, float]:
+    angle_deg = float(np.degrees(rotation_angle(pose.rotation @ previous.rotation.T)))
+    translation_fraction = float(np.linalg.norm(pose.translation_mm - previous.translation_mm)
+                                 / previous.translation_mm[2])
+    return angle_deg, translation_fraction
+
+
 def board_pose(corners: PointArray, points: PointArray, K: F64, D: F64, previous: BoardPose | None,
-               frame_gap: int = 1) -> BoardPose | None:
+               frame_gap: int = 1, *, diagnostics: list[dict] | None = None) -> BoardPose | None:
     candidates = []
     # The checkerboard permits the identity and the simultaneous row/column reversal.
     for reverse in (False, True):
         xy = np.ascontiguousarray(corners[::-1] if reverse else corners)
         _, rvecs, tvecs, _ = cv2.solvePnPGeneric(points, xy, K, D, flags=cv2.SOLVEPNP_IPPE)
-        for rvec, tvec in zip(rvecs, tvecs, strict=True):
+        for seed, (rvec, tvec) in enumerate(zip(rvecs, tvecs, strict=True)):
+            trace = {"ippe_index": seed, "reversed_corner_order": reverse, "selected": False}
+            seed_pose = (rvec.copy(), tvec.copy()) if diagnostics is not None else None
             good, rvec, tvec = cv2.solvePnP(points, xy, K, D, rvec, tvec, True, cv2.SOLVEPNP_ITERATIVE)
-            if not good:
+            if not good and diagnostics is None:
                 continue
+            if not good:
+                rvec, tvec = seed_pose
             rotation = cv2.Rodrigues(rvec)[0]
             translation = tvec.ravel()
-            if np.any((points @ rotation.T + translation)[:, 2] <= 0):
+            positive_depth = not np.any((points @ rotation.T + translation)[:, 2] <= 0)
+            if not positive_depth and diagnostics is None:
                 continue
             projected = cv2.projectPoints(points, rvec, tvec, K, D)[0].reshape(-1, 2)
             rms = float(np.sqrt(np.mean(np.sum((projected - xy)**2, axis=1))))
-            if rms <= LIMITS["max_pose_reprojection_rms_px"]:
-                candidates.append(BoardPose(rotation, translation, rms, reverse))
+            pose = BoardPose(rotation, translation, rms, reverse)
+            if diagnostics is not None:
+                angle, step = (None, None) if previous is None else pose_step(pose, previous)
+                trace.update(refined=bool(good), positive_depth=bool(positive_depth),
+                             reprojection_rms_px=rms if np.isfinite(rms) else None,
+                             rotation_jump_deg=angle if angle is not None and np.isfinite(angle) else None,
+                             translation_jump_depth_fraction=step if step is not None and np.isfinite(step) else None,
+                             failed_checks=[])
+                diagnostics.append(trace)
+                if not good:
+                    trace["failed_checks"].append("iterative_refinement")
+                if not positive_depth:
+                    trace["failed_checks"].append("positive_depth")
+                if not rms <= LIMITS["max_pose_reprojection_rms_px"]:
+                    trace["failed_checks"].append("reprojection_rms")
+            if good and positive_depth and rms <= LIMITS["max_pose_reprojection_rms_px"]:
+                candidates.append((pose, trace))
     if not candidates:
         return None
-    best = min(pose.rms_px for pose in candidates)
+    initial, initial_trace = min(candidates, key=lambda item: item[0].rms_px)
     if previous is None:
-        return min(candidates, key=lambda pose: pose.rms_px)
+        initial_trace["selected"] = True
+        return initial
 
     plausible = []
-    for pose in candidates:
-        angle_deg = float(np.degrees(rotation_angle(pose.rotation @ previous.rotation.T)))
-        translation_fraction = np.linalg.norm(pose.translation_mm - previous.translation_mm) / previous.translation_mm[2]
-        if (pose.rms_px <= best + LIMITS["pose_candidate_margin_px"]
-                and angle_deg <= frame_gap * LIMITS["max_rotation_step_deg"]
-                and translation_fraction <= frame_gap * LIMITS["max_translation_step_depth_fraction"]):
-            plausible.append((angle_deg, pose))
-    return min(plausible, key=lambda item: item[0])[1] if plausible else None
+    for pose, trace in candidates:
+        angle_deg, translation_fraction = pose_step(pose, previous)
+        checks = {
+            "reprojection_margin": pose.rms_px <= initial.rms_px + LIMITS["pose_candidate_margin_px"],
+            "rotation_jump": angle_deg <= frame_gap * LIMITS["max_rotation_step_deg"],
+            "translation_jump": translation_fraction <= frame_gap * LIMITS["max_translation_step_depth_fraction"],
+        }
+        if diagnostics is not None:
+            trace["failed_checks"] = [key for key, passed in checks.items() if not passed]
+        if all(checks.values()):
+            plausible.append((angle_deg, pose, trace))
+    if not plausible:
+        return None
+    _, selected, selected_trace = min(plausible, key=lambda item: item[0])
+    selected_trace["selected"] = True
+    return selected
 
 
 @dataclass(frozen=True)
@@ -112,18 +149,54 @@ class Motion:
     visual_rotation: F64  # R_CB(end) @ R_CB(start). Static board B is the world reference.
 
 
+class PoseContinuityError(ValueError):
+    def __init__(self, frames: list[dict], last_valid: dict | None):
+        self.frames = frames
+        self.last_valid = last_valid
+        super().__init__(f"Checkerboard pose continuity lost at frame {frames[-1]['frame_id']}")
+
+
+def corner_observation(corners: PointArray | None, width: int, height: int) -> dict:
+    observation = {"detection_lost": corners is None, "detected_corner_count": 0, "corners_px": [],
+                   "nearest_frame_edge": None}
+    if corners is not None:
+        left, top = corners.min(axis=0)
+        right, bottom = corners.max(axis=0)
+        margins = {"left": float(left), "top": float(top), "right": (width - 1) - float(right),
+                   "bottom": (height - 1) - float(bottom)}
+        edge = min(margins, key=margins.__getitem__)
+        observation.update(detected_corner_count=len(corners), corners_px=corners.tolist(),
+                           nearest_frame_edge={"edge": edge, "distance_px": margins[edge]},
+                           frame_edge_margins_px=margins)
+    return observation
+
+
 def track(frames: Iterable[NDArray[np.uint8]], times_ns: tuple[int, ...], intrinsics: dict) -> tuple[Motion, dict]:
     points = c01_model.board_points(intrinsics["board"]["square_mm"])
     K, D = (np.asarray(intrinsics[key], dtype=np.float64) for key in ("K", "D"))
     previous, previous_id = None, -1
     pairs, poses = [], []
+    recent: deque[dict] = deque(maxlen=7)
+    last_valid = None
     for frame_id, (frame, stamp) in enumerate(zip(frames, times_ns, strict=True)):
         corners = c01_model.detect(frame)
-        pose = None if corners is None else board_pose(corners, points, K, D, previous, frame_id - previous_id)
+        candidates: list[dict] = []
+        frame_gap = frame_id - previous_id
+        pose = None if corners is None else board_pose(
+            corners, points, K, D, previous, frame_gap, diagnostics=candidates)
+        height, width = frame.shape[:2]
+        observation = {"frame_id": frame_id, "sensor_ns": stamp, "pose_accepted": pose is not None,
+                       "frame_gap_from_last_valid": frame_gap if last_valid is not None else None,
+                       "consecutive_unaccepted_frames": frame_gap if pose is None else 0,
+                       "rotation_jump_limit_deg": frame_gap * LIMITS["max_rotation_step_deg"],
+                       "translation_jump_limit_depth_fraction": frame_gap * LIMITS["max_translation_step_depth_fraction"],
+                       "candidates": candidates, **corner_observation(corners, width, height)}
+        recent.append(observation)
         if pose is None:
-            if frame_id - previous_id > LIMITS["max_missing_pose_frames"]:
-                raise ValueError(f"Checkerboard pose continuity lost at frame {frame_id}")
+            if frame_gap > LIMITS["max_missing_pose_frames"]:
+                raise PoseContinuityError(list(recent), last_valid)
             continue
+        last_valid = observation
         if previous is not None and frame_id == previous_id + 1:
             pairs.append((times_ns[previous_id], stamp, pose.rotation @ previous.rotation.T))
         poses.append({"frame_id": frame_id, "sensor_ns": stamp, "R_CB": pose.rotation.tolist(),

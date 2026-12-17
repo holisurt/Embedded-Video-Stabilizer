@@ -24,6 +24,8 @@ class CameraFrame:
     scaler_crop: tuple[int, int, int, int] | None
     pixels: NDArray[np.uint8]
     copy_ns: int = 0
+    analogue_gain: float | None = None
+    digital_gain: float | None = None
 
 
 class CameraSource:
@@ -32,7 +34,7 @@ class CameraSource:
     def __init__(
         self, size: tuple[int, int], *, fps: int, capacity: int, rotate_180: bool,
         observe: Callable[[CameraFrame, str], None], limit_frames: int, direct_preview: bool = False,
-        verify_transform: bool = False,
+        verify_transform: bool = False, fixed_exposure_us: int | None = None,
     ) -> None:
         self.size = size
         self.fps = fps
@@ -45,6 +47,9 @@ class CameraSource:
         self.pending: Queue[CameraFrame] = Queue(maxsize=capacity)
         if capacity < 1 or fps <= 0 or min(size) <= 0 or limit_frames <= 0:
             raise ValueError("Camera requires valid frame geometry, FPS and queue capacity")
+        if fixed_exposure_us is not None and not 0 < fixed_exposure_us < round(1_000_000 / fps):
+            raise ValueError("Fixed exposure must be positive and shorter than the camera frame period")
+        self.fixed_exposure_us = fixed_exposure_us
         self.error: Exception | None = None
         self.captured = 0
         self.dropped = 0
@@ -89,6 +94,16 @@ class CameraSource:
             }
             if self.verify_transform:
                 self.configuration["active_transform"] = {"hflip": flipped, "vflip": flipped, "transpose": 0}
+            if self.fixed_exposure_us is not None:
+                exposure_controls = {
+                    "ExposureTimeMode": 1,  # Manual
+                    "ExposureTime": self.fixed_exposure_us,
+                    "AnalogueGainMode": 0,  # Auto
+                }
+                missing = exposure_controls.keys() - camera.camera_controls.keys()
+                if missing:
+                    raise RuntimeError(f"Camera lacks shutter trial controls: {', '.join(sorted(missing))}")
+                camera.set_controls(exposure_controls)
             camera.post_callback = self._on_request
             camera.start(show_preview=Preview.DRM if self.direct_preview else False)
         except BaseException:
@@ -123,8 +138,12 @@ class CameraSource:
                 crop = (crop.x, crop.y, crop.width, crop.height)
             elif crop is not None:
                 crop = tuple(crop)
+            analogue_gain = metadata.get("AnalogueGain")
+            digital_gain = metadata.get("DigitalGain")
             record = CameraFrame(self.captured, sequence, sensor_ns, int(metadata["ExposureTime"]),
-                                 observed_ns, crop, pixels, copy_ns)
+                                 observed_ns, crop, pixels, copy_ns,
+                                 analogue_gain=None if analogue_gain is None else float(analogue_gain),
+                                 digital_gain=None if digital_gain is None else float(digital_gain))
             self.captured += 1
             status = "queued"
             try:

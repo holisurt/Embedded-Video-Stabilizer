@@ -59,3 +59,7 @@ At the previously tested native live checkpoint `3bc8010`, the operator reported
 ## Day 3C accepted Prototype V1 camera geometry
 
 The operator accepted C01 on the Pi. Strict SSH verification matched all five validation payloads. The sealed model records the 0° transform, 960×540 XRGB8888 main stream with 3840-byte stride, 1920×1080 10-bit sensor mode and ScalerCrop (688, 700, 1920, 1080). Holdout RMS was 0.2657297 px. C02 uses this camera signature and the established native MPU6050 path. C02 concurrent acquisition, rigid rotational extrinsics and effective time offset remain UNVERIFIED pending the operator experiment. [C01 seal and C02 protocol](DAY3C_C02.md)
+
+## Day 3C camera shutter qualification
+
+Strict SSH verification matched all 15 payloads in the camera-only C02 shutter trial seal `06968142f5c529481fe4592f018edcb73c041a0c5c520a409066b8c6649eaf70`. The fixed arm reported 8998 µs on all 330 frames and detected 240/240 motion frames, with no consecutive losses. The auto arm detected 127/240 and its longest loss was 14 frames. The 28-second concurrent camera/IMU capture using the new fixed profile remains UNVERIFIED on Pi. [Shutter evidence and capture handoff](../reports/handoff/D3C-C02-FIXED-CAPTURE.md)
