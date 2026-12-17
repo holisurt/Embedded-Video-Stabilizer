@@ -159,3 +159,7 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## D3C-C05 · Paced synthetic XYZ headless replay
 
 - **PI SYNTHETIC REPLAY PASS.** The full sealed host C03 XYZ clip ran on Pi 4 with the accepted C04 V3D library and mem2mem H.264 encoder. All 150 pre-encode frames passed C04 parity and all 150 decoded frames matched source ID and PTS. No drops. Input cadence was 30.000 fps and steady submission was 29.999 fps. Steady lookahead and processing-to-pipe P95 were 500.003 and 20.753 ms. EOF flushed 15 frames. The source and result SHA-256 seals were verified. C02 calibration remains FAIL. [Handoff, earlier cadence failures and reproduction](reports/handoff/D3C-C05.md)
+
+## D3C-C06 · Synthetic XYZ LAN replay
+
+- **PI SYNTHETIC REPLAY PASS.** Both the direct STABILIZED 960×540 clip and the synchronized two-panel 540p30 run delivered 150/150 frames over MPEG-TS/UDP with exact sender/receiver bytes, decode hashes and PTS. Receiver steady cadence was 30.297 and 30.282 fps. Preserved three paired runs that failed cadence and qualified the original RAW source panel with the same C05 stabilized geometry. C02 calibration remains FAIL and physical presentation was outside the test. The legacy roll-only UDP loopback passed 600/600. [C06 handoff](reports/handoff/D3C-C06.md)

@@ -81,3 +81,13 @@ against C03 after the measured window. Use the GPU validity mask directly for
 the fully supported rectified fixture and check equality against C04's full
 validity calculation on every frame. Accepted physical C02 calibration remains
 a prerequisite for measured XYZ. [C05 validation](DAY3C_C05.md)
+
+### ADR-32 Headless XYZ LAN replay
+
+Use one hardware H.264 encoder and the Phase 3B MPEG-TS/UDP transport for
+C06. Use a single 960×540 stabilized stream for the C05 comparison and a
+two-panel composite for the synchronized RAW/STABILIZED review. A live
+encoder tee records the sender reference while the receiver records the
+network bytes and observes decoder output. Verify content and PTS in
+display order. Keep the Pi admission-to-pipe and laptop decode observations
+in their local clock domains. [C06 protocol](DAY3C_C06.md)
