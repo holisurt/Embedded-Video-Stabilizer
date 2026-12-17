@@ -151,3 +151,7 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 - **SYNTHETIC PASS.** The CPU reference reuses quaternion integration and smoothing with C01-style lens rectification, a common evaluation mask and a crop-matched raw view. The 150-frame XYZ fixture reduced decoded landmark RMS from 59.80 to 5.75 px and reduced angular RMS on each axis. The measured entry point rejects C02 FAIL, fit-only and diagnostic artifacts. Physical C03 replay remains blocked pending an accepted C02 calibration. [Reference video, report and reproduction](docs/DAY3C_C03.md)
 - C03 XYZ CPU audit ZIP PASS. Verified all 13 original checksums, all 14 package checksums after extraction and full decoding of the 150-frame comparison. The archive keeps the original manifest and documents its three omitted standalone videos. [Audit ZIP](outputs/C03-XYZ-CPU-AUDIT-20261217T213727Z.zip)
+
+## D3C-C04 · Offline CPU/GLES warp parity
+
+- **HOST SYNTHETIC PARITY PASS.** C03 CPU reference `6ccf5d9c9d42e10fdb22b8eda439063f9b3606a9` reproduces the audited manifest byte for byte. On llvmpipe, all 390 frames passed pre-encode parity, including all 150 XYZ frames. XYZ MAE was 0.172 levels, maximum was 5, and final and geometric masks each differed at 11 of 77,760,000 pixel-frame positions. Pi V3D parity and timing remain unmeasured. [Results, worst frames and reproduction](reports/handoff/D3C-C04.md)

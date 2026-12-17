@@ -65,3 +65,7 @@ Bind C02 estimation and holdout to a common exposure profile. The validated 9 ms
 ### ADR-29 Three-axis CPU reference and measured acceptance
 
 C03 uses the existing native-rate quaternion integrator, frame-time interpolation, fixed-lookahead smoother and CPU warp after rectifying the input to the same K. Both comparison views apply the same fixed zoom and use the intersection of all valid regions over the clip. Synthetic tests use analytic noncommuting rotations with known camera geometry and signed offset. The measured entry point requires the pinned C01 seal and an intact C02 PASS validation artifact, with matching capture profile and native IMU provenance. [C03 contract and reproduction](DAY3C_C03.md)
+
+### ADR-30 Pre-encode GLES parity against the fixed C03 reference
+
+C04 checks the C03 CPU source against its audited commit and reads the sealed C03 pose ledger. CPU rectification, clipped ±15-frame smoothing and center crop are shared. The native Day 2 GLES renderer uses the same warp request. Color is scored on common valid pixels, while geometric and final validity masks are scored independently over all pixels. Host llvmpipe verifies the offline path. Pi V3D parity and timing remain unmeasured. [Predeclared numerical limits](DAY3C_C04.md)
