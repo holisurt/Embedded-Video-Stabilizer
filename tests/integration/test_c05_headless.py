@@ -1,13 +1,16 @@
 """Verify C05 replay boundaries and guards without opening any hardware."""
 
+from dataclasses import replace
 from pathlib import Path
 
+import cv2
 import numpy as np
 from tempfile import TemporaryDirectory
 from unittest import TestCase
 from unittest.mock import patch
 
-from embedded_video_stabilizer import day3
+from embedded_video_stabilizer import c03, c03_fixture, day3
+from embedded_video_stabilizer.calibration import load_calibration
 from embedded_video_stabilizer.recording import frame_pts_ns
 from embedded_video_stabilizer.replay_prefetch import DecodedReplayFrame
 from embedded_video_stabilizer.stab.smoothing import OrientationSmoother
@@ -60,6 +63,23 @@ class C05ReplayTest(TestCase):
               self.assertRaisesRegex(ValueError, "exact sealed host C03")):
             c05.run(Path("reference"), Path("parity"), Path("library"), Path("output"))
 
+
+    def test_packed_rectification_preserves_c03_color_and_black_border(self):
+        size = (320, 180)
+        with TemporaryDirectory() as work:
+            fixture = Path(work) / "fixture"
+            c03_fixture.generate_fixture(fixture, scenario="xyz", size=size, fps=30,
+                                         seconds=1, seed=16, offset_ns=7_250_000)
+            calibration = load_calibration(fixture / "calibration.json", width=size[0], height=size[1],
+                                           status="synthetic")
+        # Exercise pixels completely outside the input as well as the partial border.
+        calibration = replace(calibration, D=(.2, 0., 0., 0., 0.))
+        rectifier = c03.Rectifier(calibration)
+        self.assertTrue(np.any(rectifier.support == 0))
+        original = np.random.default_rng(9).integers(0, 256, (*size[::-1], 3), dtype=np.uint8)
+        packed = cv2.cvtColor(original, cv2.COLOR_BGR2BGRA)
+        np.testing.assert_array_equal(c05.UploadRectifier(rectifier).apply(packed)[..., :3],
+                                      rectifier.apply(original))
 
     def test_rejects_pts_drift_and_keeps_failed_evidence(self):
         records = [{"frame_id": 0, "output_index": 0, "input_pts_ns": 0},

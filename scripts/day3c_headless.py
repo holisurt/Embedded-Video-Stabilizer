@@ -157,11 +157,27 @@ def pace(decoder, quaternions, emit) -> dict:
             "eof_ns": drain_start, "eof_pipeline_drain_ns": drained - drain_start}
 
 
+class UploadRectifier:
+    """Apply the C03 rectification to the decoder's packed BGRA input for GLES."""
+
+    def __init__(self, rectifier: c03.Rectifier) -> None:
+        self.maps = None if rectifier.maps is None else cv2.convertMaps(*rectifier.maps, cv2.CV_16SC2)
+        self.outside = None if rectifier.support is None else rectifier.support == 0
+
+    def apply(self, pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
+        if self.maps is None:
+            return pixels
+        rectified = cv2.remap(pixels, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        rectified[self.outside] = 0
+        return rectified
+
+
 class RenderAndSubmit:
     """Retain exact submitted BGRA frames for unpaced audit without CPU comparison or disk I/O."""
 
     def __init__(self, backend: NativeWarp, encoder: HardwareEncoder, rectifier: c03.Rectifier) -> None:
         self.backend, self.encoder, self.rectifier = backend, encoder, rectifier
+        self.upload_rectifier = UploadRectifier(rectifier)
         w, h = SIZE
         self.pixels = np.empty((COUNT, h, w, 4), dtype=np.uint8)
         self.geometry = np.empty((COUNT, (h * w + 7) // 8), dtype=np.uint8)
@@ -175,9 +191,8 @@ class RenderAndSubmit:
                  smoothing_ns: int, phase: str) -> None:
         start = perf_counter_ns()
         index = frame.frame_id
-        rectified = self.rectifier.apply(cv2.cvtColor(frame.pixels, cv2.COLOR_BGRA2BGR))
+        upload = self.upload_rectifier.apply(frame.pixels)
         request = rotation_warp(self.rectifier.calibration, pose.measured, pose.smoothed, zoom=ZOOM)
-        upload = cv2.cvtColor(rectified, cv2.COLOR_BGR2BGRA)
         prepared = perf_counter_ns()
         raw, timing = self.backend.process(upload, request, frame_id=index)
         warped = perf_counter_ns()
@@ -186,9 +201,9 @@ class RenderAndSubmit:
         if timing.frame_id != index or np.any(geometry & (alpha != 255)):
             raise ValueError(f"C05 GPU returned invalid lineage or nonbinary alpha for frame {index}")
         self.geometry[index] = np.packbits(geometry)
-        outside = cv2.bitwise_not(alpha)
-        rgb = cv2.cvtColor(raw, cv2.COLOR_BGRA2BGR)
-        raw_invalid_black = cv2.norm(rgb, cv2.NORM_INF, mask=outside) == 0
+        # A geometric-invalid pixel must have all four bytes zero.
+        pixel_words = raw.view(np.uint32).reshape(alpha.shape)
+        raw_invalid_black = not np.any(pixel_words[~geometry])
         mask = alpha
         if self.rectifier.support is not None:
             support = cv2.warpPerspective(self.rectifier.support, request.output_to_source, SIZE,
@@ -196,8 +211,8 @@ class RenderAndSubmit:
                                           borderMode=cv2.BORDER_CONSTANT)
             mask = cv2.bitwise_and(alpha, cv2.compare(support, 1.0, cv2.CMP_GE))
         target = self.pixels[index]
-        # OpenCV's masked AND leaves invalid destination pixels untouched. The arena was zeroed above.
-        cv2.bitwise_and(raw, raw, dst=target, mask=mask)
+        # The arena was zeroed before the clock. Masked copy only writes valid pixels.
+        cv2.copyTo(raw, mask, target)
         audited = perf_counter_ns()
         conversion_ns, pipe_ns = self.encoder.submit(target)
         submitted = perf_counter_ns()
@@ -323,7 +338,8 @@ def sealed_evidence(output: Path):
 def run(reference: Path, parity: Path, library: Path, output: Path) -> dict:
     replay, verified_c04 = verify_sources(reference, parity, library)
     day3c_gpu.check_cpu_revision(CPU_REVISION)
-    cv2.setNumThreads(1)
+    pi_model = day3.require_pi()
+    cv2.setNumThreads(4)
     rectifier = c03.Rectifier(replay.calibration)
     orientations = c03.frame_orientations(replay)
     source = reference / "fixture/raw.mp4"
@@ -378,9 +394,9 @@ def run(reference: Path, parity: Path, library: Path, output: Path) -> dict:
                 "pi_regenerated_stationary": {"status": "FAIL", "stationary_rms_px": 0.98684093, "max_px": 0.75,
                                               "stage": "C03 marker self-check before C04 parity"},
             },
-            "renderer": backend.renderer, "graphics_info": backend.graphics_info,
+            "pi_model": pi_model, "renderer": backend.renderer, "graphics_info": backend.graphics_info,
             "configuration": {"fps": FPS, "size_px": SIZE, "lookahead_frames": LOOKAHEAD, "strength": 1.0,
-                              "crop_zoom": ZOOM, "hardware_encoder": "h264_v4l2m2m", "bitrate": BITRATE,
+                              "crop_zoom": ZOOM, "opencv_threads": cv2.getNumThreads(), "hardware_encoder": "h264_v4l2m2m", "bitrate": BITRATE,
                               "i420_backend": encoder.converter.backend, "min_steady_fps": MIN_STEADY_FPS,
                               "imu_to_camera_offset_ns": replay.alignment.imu_to_camera_offset_ns,
                               "camera_clock": replay.alignment.camera.name, "imu_clock": replay.alignment.imu.name},
