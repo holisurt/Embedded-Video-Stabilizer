@@ -12,6 +12,7 @@ from embedded_video_stabilizer import day3, live_roll, native_live, preview_cont
 from embedded_video_stabilizer import temporary_rig as roll
 from embedded_video_stabilizer.capture import boottime_ns
 from embedded_video_stabilizer.encode.i420 import I420Converter
+from embedded_video_stabilizer.encode.mpegts import PACKET_SIZE, TRANSPORT_OPTIONS
 from embedded_video_stabilizer.live_roll_media import PAIR_CAPACITY, PendingPair, comparison
 from embedded_video_stabilizer.recording import profile_git_state, write_json, write_rows
 from embedded_video_stabilizer.telemetry import percentiles_ns
@@ -19,7 +20,7 @@ from embedded_video_stabilizer.ui.preview_pipe import FramePipe
 
 SIZE = (2 * roll.SIZE[0], roll.SIZE[1])
 FRAMES = roll.SECONDS * roll.FPS
-DESTINATION = "udp://10.42.0.1:5600?localaddr=10.42.0.2&pkt_size=1316"
+DESTINATION = f"udp://10.42.0.1:5600?localaddr=10.42.0.2&pkt_size={PACKET_SIZE}"
 HARDWARE = "h264_v4l2m2m"
 SOFTWARE = "libx264"
 
@@ -33,8 +34,7 @@ def ffmpeg_command(ffmpeg: str, encoder: str, destination: str) -> list[str]:
         "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", f"{SIZE[0]}x{SIZE[1]}",
         "-framerate", str(roll.FPS), "-i", "pipe:0", "-an", "-c:v", encoder,
         *options, "-b:v", str(2 * roll.roll_config()["encode"]["bitrate_bps"]), "-g", str(roll.FPS), "-bf", "0",
-        "-flush_packets", "1", "-muxdelay", "0", "-muxpreload", "0",
-        "-mpegts_flags", "+resend_headers", "-f", "mpegts", destination,
+        *TRANSPORT_OPTIONS, "-f", "mpegts", destination,
     ]
 
 

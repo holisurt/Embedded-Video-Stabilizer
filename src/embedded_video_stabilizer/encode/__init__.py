@@ -30,17 +30,24 @@ class HardwareEncoder:
         self.drain_ns = 0
         self.converter = I420Converter(size, os.environ.get("EVS_I420_BACKEND", "opencv"))
 
-    def __enter__(self) -> "HardwareEncoder":
+    def input_command(self) -> list[str]:
         width, height = self.size
+        return [
+            "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-n",
+            "-stats_period", "0.5", "-progress", "pipe:1",
+            "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", f"{width}x{height}",
+            "-framerate", str(self.fps), "-i", "pipe:0", "-an", "-c:v", "h264_v4l2m2m",
+            "-num_output_buffers", "8", "-num_capture_buffers", "8",
+            "-b:v", str(self.bitrate), "-pix_fmt", "yuv420p",
+        ]
+
+    def command(self) -> list[str]:
+        return [*self.input_command(), "-movflags", "+faststart", str(self.target)]
+
+    def __enter__(self) -> "HardwareEncoder":
         with self.log.open("x", encoding="utf-8") as log:
-            self._process = subprocess.Popen([
-                "ffmpeg", "-nostdin", "-hide_banner", "-nostats", "-loglevel", "verbose", "-n",
-                "-stats_period", "0.5", "-progress", "pipe:1",
-                "-f", "rawvideo", "-pixel_format", "yuv420p", "-video_size", f"{width}x{height}",
-                "-framerate", str(self.fps), "-i", "pipe:0", "-an", "-c:v", "h264_v4l2m2m",
-                "-num_output_buffers", "8", "-num_capture_buffers", "8",
-                "-b:v", str(self.bitrate), "-pix_fmt", "yuv420p", "-movflags", "+faststart", str(self.target),
-            ], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=log, bufsize=0)
+            self._process = subprocess.Popen(self.command(), stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                             stderr=log, bufsize=0)
         selector = None
         try:
             self._fd = self._process.stdin.fileno()

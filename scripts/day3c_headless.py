@@ -200,6 +200,9 @@ class RenderAndSubmit:
         self.records: list[dict] = []
         self.poses: list[SmoothedOrientation] = []
 
+    def submit(self, stabilized: NDArray[np.uint8], rectified: NDArray[np.uint8]) -> tuple[int, int]:
+        return self.encoder.submit(stabilized)
+
     def __call__(self, frame: InputFrame, pose: SmoothedOrientation, ready_ns: int, ready_id: int,
                  smoothing_ns: int, phase: str) -> None:
         start = perf_counter_ns()
@@ -227,7 +230,7 @@ class RenderAndSubmit:
             # The arena was zeroed before the clock. Masked copy only writes valid pixels.
             cv2.copyTo(raw, mask, target)
         audited = perf_counter_ns()
-        conversion_ns, pipe_ns = self.encoder.submit(target)
+        conversion_ns, pipe_ns = self.submit(target, upload)
         submitted = perf_counter_ns()
         native = timing.as_dict()
         del native["frame_id"]
