@@ -5,6 +5,7 @@ from contextlib import ExitStack
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from shutil import copyfile
 from sys import maxsize
 from threading import Condition, Event, Thread
 from typing import Callable
@@ -56,6 +57,11 @@ HOLDOUT_CUES = (
     "New center placement, medium distance with a different diagonal tilt",
 )
 IDENTITY_TRANSFORM = {"hflip": 0, "vflip": 0, "transpose": 0}
+CORNER_SLOTS = {
+    "fit": dict(zip(range(5, 9), model.OUTER_REGIONS, strict=True)),
+    "holdout": {1: "top_left", 2: "top_right"},
+}
+SUPPLEMENT = "supplement-corners"
 
 
 def approved_signature(proof: Path, *, manifest_name: str = "SHA256SUMS") -> dict:
@@ -162,14 +168,18 @@ class LiveShots:
 
 def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
             frozen_manifest: str | None, *, preview_port: int | None = None,
+            supplement: bool = False,
             camera_factory=CameraSource) -> dict:
     cues = FIT_CUES if role == "fit" else HOLDOUT_CUES
+    corner_slots = CORNER_SLOTS[role] if supplement else {}
+    slots = corner_slots or range(1, len(cues) + 1)
     (target / "images").mkdir()
     reference = target / "camera-reference"
     reference.mkdir()
     (reference / "fit.json").write_bytes((proof / "fit.json").read_bytes())
     # A distinct filename lets the outer manifest cover this nested reference seal.
-    (reference / "fit-manifest.txt").write_bytes((proof / "SHA256SUMS").read_bytes())
+    manifest_name = "fit-manifest.txt" if supplement else "SHA256SUMS"
+    (reference / "fit-manifest.txt").write_bytes((proof / manifest_name).read_bytes())
     records = []
     session = {"role": role, "session_id": uuid4().hex, "board": board, "camera_signature": signature,
                "accepted_camera_fit_manifest_sha256": FIT_MANIFEST, "frozen_manifest_sha256": frozen_manifest,
@@ -187,7 +197,9 @@ def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
             live = stack.enter_context(LiveShots(camera, signature, preview))
             if preview is not None:
                 print(f"C01 preview listening on Pi 127.0.0.1:{preview_port}", flush=True)
-            for slot, cue in enumerate(cues, start=1):
+            for slot in slots:
+                cue = cues[slot - 1]
+                region = corner_slots.get(slot)
                 print(f"POSE {slot:02d}/{len(cues)} {cue}. Keep the entire checkerboard and white margin in frame.",
                       flush=True)
                 if preview is not None:
@@ -211,17 +223,27 @@ def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
                         "exposure_us": frame.exposure_us,
                     }
                     records.append(record)
-                    if model.detect(image) is not None:
-                        record["selected"] = True
-                        print(f"PASS checkerboard detection {relative}", flush=True)
-                        break
-                    print(f"FAIL checkerboard detection {relative}. Improve lighting, focus or framing and retry.",
-                          flush=True)
+                    corners = model.detect(image)
+                    if corners is None:
+                        print(f"FAIL checkerboard detection {relative}. Improve lighting, focus or framing and retry.",
+                              flush=True)
+                        continue
+                    if region is not None:
+                        regions = model.coverage([model.View(relative, corners)])["outer_corner_regions"]
+                        record["outer_corner_regions"] = regions
+                        if not regions[region]:
+                            print(f"FAIL {relative}: 54 corners detected. Move an inner corner into the "
+                                  f"{region.replace('_', ' ')} green region and retry.", flush=True)
+                            continue
+                    record["selected"] = True
+                    detail = "" if region is None else f" in {region.replace('_', ' ')}"
+                    print(f"PASS checkerboard detection {relative}{detail}", flush=True)
+                    break
                 else:
-                    raise ValueError(f"Checkerboard detection failed on all attempts for pose {slot}")
+                    raise ValueError(f"Checkerboard acceptance failed on all attempts for pose {slot}")
     finally:
         write_json(target / "capture.json", session)
-    return {"acceptance": "PASS", "selected_views": len(cues), "attempts": len(records)}
+    return {"acceptance": "PASS", "selected_views": len(slots), "attempts": len(records)}
 
 
 def checked_bundle(path: Path, command: str) -> str:
@@ -239,10 +261,7 @@ def checked_bundle(path: Path, command: str) -> str:
     return day3.digest(manifest)
 
 
-def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], list[str]]:
-    seal = checked_bundle(path, f"capture-{role}")
-    info = read_json(path / "capture.json")
-    signature = approved_signature(path / "camera-reference", manifest_name="fit-manifest.txt")
+def selected_attempts(info: dict, role: str, signature: dict, slots: tuple[int, ...]) -> dict[int, dict]:
     cues = FIT_CUES if role == "fit" else HOLDOUT_CUES
     if (info["role"] != role or info["camera_signature"] != signature
             or info["accepted_camera_fit_manifest_sha256"] != FIT_MANIFEST
@@ -251,17 +270,20 @@ def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], li
     board = info["board"]
     if board != board_record(board["id"], board["square_mm"]):
         raise ValueError("C01 checkerboard metadata is inconsistent")
-    views, hashes = [], []
-    slot, attempt = 1, 1
+    selected = {}
+    attempt = 1
     last_ns = last_source_id = -1
     schema = info.get("shot_schema", 1)
     if schema not in (1, 2):
         raise ValueError("Unsupported C01 shot schema")
     for row in info["attempts"]:
+        if len(selected) == len(slots):
+            raise ValueError("Unexpected attempts after the last C01 pose")
+        slot = slots[len(selected)]
         verify_signature(row["camera_configuration"], row["scaler_crop"], signature)
         name = f"images/{slot:02d}-{attempt}.png"
-        if (slot > len(cues) or attempt > MAX_ATTEMPTS or row["slot"] != slot or row["attempt"] != attempt
-                or row["image"] != name or row["cue"] != cues[slot-1] or not (path / name).is_file()
+        if (attempt > MAX_ATTEMPTS or row["slot"] != slot or row["attempt"] != attempt
+                or row["image"] != name or row["cue"] != cues[slot-1]
                 or type(row["selected"]) is not bool
                 or row["frame_id"] != BURST_FRAMES-1 or row["sequence"] is None
                 or not last_ns < row["sensor_ns"] <= row["observed_ns"] or row["exposure_us"] <= 0):
@@ -276,16 +298,117 @@ def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], li
             last_source_id = row["source_frame_id"]
         last_ns = row["sensor_ns"]
         if row["selected"]:
-            image = cv2.imread(str(path / name), cv2.IMREAD_UNCHANGED)
-            if image is None or (corners := model.detect(image)) is None:
-                raise ValueError(f"Unable to redetect corners in original selected image {name}")
-            views.append(model.View(name, corners))
-            hashes.append(day3.digest(path / name))
-            slot, attempt = slot + 1, 1
+            selected[slot] = row
+            attempt = 1
         else:
             attempt += 1
-    if len(views) != len(cues) or len(set(hashes)) != len(hashes):
+    if len(selected) != len(slots):
+        raise ValueError("Selected C01 images are incomplete")
+    return selected
+
+
+def read_views(path: Path, names: list[str]) -> tuple[list[model.View], list[str]]:
+    views, hashes = [], []
+    for name in names:
+        image = cv2.imread(str(path / name), cv2.IMREAD_UNCHANGED)
+        if image is None or (corners := model.detect(image)) is None:
+            raise ValueError(f"Unable to redetect corners in original selected image {name}")
+        views.append(model.View(name, corners))
+        hashes.append(day3.digest(path / name))
+    if len(set(hashes)) != len(hashes):
         raise ValueError("Selected C01 images are incomplete or contain exact duplicates")
+    return views, hashes
+
+
+def verify_attempt_images(path: Path, info: dict) -> None:
+    if any(not (path / row["image"]).is_file() for row in info["attempts"]):
+        raise ValueError("C01 capture is missing an attempted image")
+
+
+def supplemented_views(path: Path, info: dict, role: str, signature: dict) -> tuple[dict, list[model.View], list[str]]:
+    source = path / "source"
+    source_info = read_json(source / "capture.json")
+    manifest = source / "manifest.txt"
+    entries = set(manifest.read_text(encoding="utf-8").splitlines())
+    if (f"{day3.digest(source / 'capture.json')}  capture.json" not in entries
+            or info["board"] != source_info["board"] or info["session_id"] == source_info["session_id"]
+            or info.get("shot_schema") != 2):
+        raise ValueError("C01 supplement must match the sealed source board and use a fresh SHOT session")
+    if info["frozen_manifest_sha256"] != source_info["frozen_manifest_sha256"]:
+        raise ValueError("C01 supplement must preserve the source frozen fit seal")
+    count = len(FIT_CUES if role == "fit" else HOLDOUT_CUES)
+    slots = tuple(range(1, count + 1))
+    corner_slots = CORNER_SLOTS[role]
+    original = selected_attempts(source_info, role, signature, slots)
+    replacement = selected_attempts(info, role, signature, tuple(corner_slots))
+    verify_attempt_images(path, info)
+    names = [replacement[slot]["image"] if slot in replacement else f"source/{original[slot]['image']}"
+             for slot in slots]
+    views, hashes = read_views(path, names)
+    rows = []
+    for slot, view, digest in zip(slots, views, hashes, strict=True):
+        if slot in replacement:
+            region = corner_slots[slot]
+            regions = model.coverage([view])["outer_corner_regions"]
+            if not regions[region] or regions != replacement[slot]["outer_corner_regions"]:
+                raise ValueError(f"Replacement pose {slot:02d} lacks verified {region} coverage")
+            session = info["session_id"]
+            original_name = view.image
+        else:
+            original_name = original[slot]["image"]
+            if f"{digest}  {original_name}" not in entries:
+                raise ValueError(f"Retained image does not match the source seal: {original_name}")
+            session = source_info["session_id"]
+        rows.append({"slot": slot, "image": view.image, "sha256": digest, "session_id": session,
+                     "origin": "replacement" if slot in replacement else "source",
+                     "original_image": original_name})
+    provenance = {"source_manifest_sha256": day3.digest(manifest), "source_session_id": source_info["session_id"],
+                  "replacement_session_id": info["session_id"], "views": rows}
+    if role == "holdout":
+        provenance["frozen_manifest_sha256"] = info["frozen_manifest_sha256"]
+    return provenance, views, hashes
+
+
+def supplement_corners(target: Path, source: Path, info: dict, seal: str, preview_port: int) -> dict:
+    role = info["role"]
+    corner_slots = CORNER_SLOTS[role]
+    source_info = target / "source"
+    (source_info / "images").mkdir(parents=True)
+    copyfile(source / "SHA256SUMS", source_info / "manifest.txt")
+    copyfile(source / "capture.json", source_info / "capture.json")
+    if day3.digest(source_info / "manifest.txt") != seal:
+        raise ValueError("C01 source manifest changed before copying")
+    for row in info["attempts"]:
+        if row["selected"] and row["slot"] not in corner_slots:
+            copyfile(source / row["image"], source_info / row["image"])
+    summary = collect(target, role, info["camera_signature"], info["board"], source / "camera-reference",
+                      info["frozen_manifest_sha256"], preview_port=preview_port, supplement=True)
+    if checked_bundle(source, f"capture-{role}") != seal:
+        raise ValueError("C01 source seal changed during supplementation")
+    signature = approved_signature(target / "camera-reference", manifest_name="fit-manifest.txt")
+    provenance, views, _ = supplemented_views(target, read_json(target / "capture.json"), role, signature)
+    write_json(target / "provenance.json", provenance)
+    return summary | {"selected_views": len(views), "replacement_views": len(corner_slots),
+                      "retained_views": len(views) - len(corner_slots)}
+
+
+def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], list[str]]:
+    command = f"capture-{role}"
+    if (path / "experiment.json").is_file():
+        if read_json(path / "experiment.json")["command"] == SUPPLEMENT:
+            command = SUPPLEMENT
+    seal = checked_bundle(path, command)
+    info = read_json(path / "capture.json")
+    signature = approved_signature(path / "camera-reference", manifest_name="fit-manifest.txt")
+    if command == SUPPLEMENT:
+        provenance, views, hashes = supplemented_views(path, info, role, signature)
+        if read_json(path / "provenance.json") != provenance:
+            raise ValueError("C01 supplement provenance is inconsistent")
+        return info | {"source_session_id": provenance["source_session_id"]}, seal, views, hashes
+    count = len(FIT_CUES if role == "fit" else HOLDOUT_CUES)
+    selected = selected_attempts(info, role, signature, tuple(range(1, count + 1)))
+    verify_attempt_images(path, info)
+    views, hashes = read_views(path, [row["image"] for row in selected.values()])
     return info, seal, views, hashes
 
 
@@ -303,10 +426,13 @@ def fit_intrinsics(target: Path, capture: Path) -> dict:
         {"image": view.image, "sha256": digest, "corners_px": view.corners.tolist()}
         for view, digest in zip(views, hashes, strict=True)
     ]})
+    sessions = [info["session_id"]]
+    if "source_session_id" in info:
+        sessions.insert(0, info["source_session_id"])
     write_json(target / "intrinsics-candidate.json", intrinsics | {
         "artifact_type": "C01_INTRINSICS_ONLY", "schema_version": 1, "lens_model": "opencv_pinhole_k1_k2_p1_p2_k3",
         "image_size": list(roll.SIZE), "camera_signature": info["camera_signature"], "board": info["board"],
-        "capture_session_id": info["session_id"], "fit_capture_manifest_sha256": seal,
+        "capture_session_id": info["session_id"], "capture_session_ids": sessions, "fit_capture_manifest_sha256": seal,
         "accepted_camera_fit_manifest_sha256": FIT_MANIFEST,
     })
     write_json(target / "metrics.json", report | {"thresholds": model.LIMITS})
@@ -329,12 +455,18 @@ def frozen_model(path: Path) -> tuple[str, dict]:
     return seal, frozen
 
 
+def verify_holdout_reference(info: dict, fit_seal: str, frozen: dict) -> None:
+    fit_sessions = frozen.get("capture_session_ids", [frozen["capture_session_id"]])
+    if (info["frozen_manifest_sha256"] != fit_seal
+            or any(info.get(key) in fit_sessions for key in ("session_id", "source_session_id"))
+            or info["board"] != frozen["board"] or info["camera_signature"] != frozen["camera_signature"]):
+        raise ValueError("Holdout must use a fresh capture and exactly the frozen fit, target and camera signature")
+
+
 def validate_intrinsics(target: Path, capture: Path, fit_path: Path) -> dict:
     fit_seal, frozen = frozen_model(fit_path)
     info, holdout_seal, views, hashes = load_capture(capture, "holdout")
-    if (info["frozen_manifest_sha256"] != fit_seal or info["session_id"] == frozen["capture_session_id"]
-            or info["board"] != frozen["board"] or info["camera_signature"] != frozen["camera_signature"]):
-        raise ValueError("Holdout must use a fresh capture and exactly the frozen fit, target and camera signature")
+    verify_holdout_reference(info, fit_seal, frozen)
     corners = read_json(fit_path / "fit-corners.json")["views"]
     if set(hashes) & {row["sha256"] for row in corners}:
         raise ValueError("Holdout reuses fit image data")
@@ -384,25 +516,48 @@ def main() -> int:
     capture.add_argument("--square-mm", required=True, type=float)
     capture.add_argument("--frozen", type=Path)
     capture.add_argument("--preview-port", type=int, help="Enable MJPEG on this Pi loopback port")
+    supplement = stages.add_parser(SUPPLEMENT, help="Replace fit poses 05–08 or holdout poses 01–02")
+    supplement.add_argument("--role", choices=("fit", "holdout"), default="fit")
+    supplement.add_argument("--source", required=True, type=Path, help="Original sealed PASS capture")
+    supplement.add_argument("--frozen", type=Path, help="Original frozen fit seal for holdout supplementation")
+    supplement.add_argument("--preview-port", type=int, default=8765)
     fit = stages.add_parser("fit")
     fit.add_argument("--capture", required=True, type=Path)
     validation = stages.add_parser("validate")
     validation.add_argument("--capture", required=True, type=Path)
     validation.add_argument("--frozen", required=True, type=Path)
-    for stage in (capture, fit, validation):
+    for stage in (capture, supplement, fit, validation):
         stage.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
-        sources = [value for name in ("accepted_fit", "capture", "frozen")
+        sources = [value for name in ("accepted_fit", "capture", "frozen", "source")
                    if (value := getattr(args, name, None)) is not None]
         if (args.output.exists() or args.output.is_symlink()
                 or any(args.output.resolve().is_relative_to(source.resolve()) for source in sources)):
             raise day3.Blocked("Choose a fresh C01 directory outside every input bundle")
         cv2.setNumThreads(1)
-        if args.stage == "capture":
+        if args.stage in ("capture", SUPPLEMENT):
             if args.preview_port is not None and not 1024 <= args.preview_port <= 65535:
                 raise ValueError("Choose a preview port from 1024 through 65535")
             day3.require_pi()
+        if args.stage == SUPPLEMENT:
+            info, seal, _, _ = load_capture(args.source, args.role)
+            if "source_session_id" in info:
+                raise ValueError("Use the original single-session capture for supplementation")
+            if args.role == "holdout":
+                if args.frozen is None:
+                    raise day3.Blocked("Supply the original frozen fit for holdout supplementation")
+                fit_seal, frozen = frozen_model(args.frozen)
+                verify_holdout_reference(info, fit_seal, frozen)
+            elif args.frozen is not None:
+                raise ValueError("Fit supplementation takes no prior intrinsics")
+            slots = CORNER_SLOTS[args.role]
+            day3.require_ready(f"C01 Prototype V1 {args.role} supplementation for poses {min(slots):02d}–{max(slots):02d}",
+                               "Two seconds per shot, plus operator positioning.",
+                               "Use the source checkerboard and pitch. Keep the 0-degree mount and lens fixed.")
+            return execute(args.output, SUPPLEMENT,
+                           lambda target: supplement_corners(target, args.source, info, seal, args.preview_port))
+        if args.stage == "capture":
             if day3.checked_evidence(args.accepted_fit, "fit") != FIT_MANIFEST:
                 raise day3.Blocked("Use the pinned accepted Prototype V1 fit")
             signature = approved_signature(args.accepted_fit)

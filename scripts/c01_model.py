@@ -13,6 +13,7 @@ from embedded_video_stabilizer.temporary_rig import SIZE
 PATTERN = (9, 6)  # Inner corner columns, rows.
 FIT_VIEWS = 20
 HOLDOUT_VIEWS = 8
+OUTER_REGIONS = ("top_left", "top_right", "bottom_left", "bottom_right")
 LIMITS = {
     "fit_rms_px": .50, "fit_worst_view_rms_px": .80,
     "holdout_rms_px": .65, "holdout_worst_view_rms_px": 1.0, "holdout_p95_px": 1.2,
@@ -104,7 +105,7 @@ def coverage(views: list[View]) -> dict:
     left, right = xy[:, 0] <= .15, xy[:, 0] >= .85
     top, bottom = xy[:, 1] <= .18, xy[:, 1] >= .82
     return {"occupied_cells_6x4_xy": cells, "occupied_cell_count": len(cells),
-            "outer_corner_regions": dict(zip(("top_left", "top_right", "bottom_left", "bottom_right"),
+            "outer_corner_regions": dict(zip(OUTER_REGIONS,
                                             (bool(mask.any()) for mask in (left & top, right & top,
                                                                           left & bottom, right & bottom))))}
 

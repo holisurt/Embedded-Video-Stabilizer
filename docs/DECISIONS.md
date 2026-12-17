@@ -51,3 +51,7 @@ Use one full-height paired composite and one live H.264 encoder, downstream of t
 ### ADR-27 Prototype V1 intrinsics and independent holdout
 
 Capture checkerboard images in the accepted unwarped 540p30 main stream. Bind geometry to the sealed Phase 3A camera signature and keep all attempted PNGs. Fit one five-coefficient OpenCV pinhole model on the designated 20-view fit set. Freeze it before eight new holdout captures and score held-out corners independently of each view's pose solution. Publish an intrinsics-only artifact after the holdout passes. [C01 contract and gates](DAY3C_C01.md)
+
+A C01 corner retry may derive a fresh 20-view fit set from a sealed PASS capture by replacing slots 05–08 after each new SHOT passes its assigned extreme-region check. Bind retained PNGs to the original manifest and check BOOTTIME continuity within each acquisition session. Apply the same fit and holdout gates to the derived set. [Corner supplementation protocol](DAY3C_C01.md#data-and-review)
+
+An upper-corner holdout retry may replace slots 01–02 of a sealed PASS acquisition. Validate the derived eight-view set against the exact fit seal named in the original holdout capture. Preserve the frozen K/D and apply all holdout gates to the derived set. [Holdout supplementation protocol](DAY3C_C01.md#data-and-review)
