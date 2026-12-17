@@ -89,19 +89,25 @@ class LanRender(c05.RenderAndSubmit):
             self.panel = np.empty((h, 2 * w, 4), dtype=np.uint8)
         self.compose_ns: list[int] = []
 
+    def prefetch_pair(self, pixels):
+        rectified = self.upload_rectifier.apply(pixels)
+        cropped = cv2.remap(rectified, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
+        return rectified, cropped
+
     def prepare_upload(self, pixels):
         return pixels if self.paired else super().prepare_upload(pixels)
 
     def __call__(self, frame, pose, ready_ns, ready_id, smoothing_ns, phase):
         super().__call__(frame, pose, ready_ns, ready_id, smoothing_ns, phase)
-        self.records[-1]["prefetch_rectification_ns"] = frame.prepare_ns
+        self.records[-1]["prefetch_prepare_pair_ns"] = frame.prepare_ns
 
-    def submit(self, stabilized, rectified) -> tuple[int, int]:
+    def submit(self, stabilized, source: c05.InputFrame) -> tuple[int, int]:
         started = perf_counter_ns()
         if self.paired:
             w, _ = c05.SIZE
-            cv2.remap(rectified, *self.maps, cv2.INTER_LINEAR, dst=self.panel[:, :w],
-                      borderMode=cv2.BORDER_CONSTANT)
+            if source.paired_pixels is None:
+                raise ValueError("Missing prepared RAW panel for paired XYZ frame")
+            np.copyto(self.panel[:, :w], source.paired_pixels)
             np.copyto(self.panel[:, w:], stabilized)
             stabilized = self.panel
         self.compose_ns.append(perf_counter_ns() - started)
@@ -140,7 +146,7 @@ def send(args) -> dict:
             "ffmpeg_command": encoder.command(), "pi_health_before": health_before,
         }
         write_json(out / "sender-config.json", config)
-        prefetch = render.upload_rectifier.apply if paired else None
+        prefetch = render.prefetch_pair if paired else None
         with (ReplayDecoder(source, c05.SIZE, fps=c05.FPS, capacity=c05.PREFETCH_CAPACITY,
                             prepare=prefetch) as decoder, encoder):
             counts = c05.pace(decoder, orientations.quaternions, render)
@@ -168,7 +174,7 @@ def send(args) -> dict:
             "pi_clock": "perf_counter_ns; FFmpeg progress separately sampled in CLOCK_BOOTTIME",
             "encoder_mux_drain_ms": encoder.drain_ns / 1e6, "pi_health_after": pi_health(),
             "steady_timing": {n: percentiles_ns(r[k] for r in steady) for n, k in
-                              (c05.TIMINGS | {"compose": "compose_ns", "prefetch_rectification": "prefetch_rectification_ns"}).items()},
+                              (c05.TIMINGS | {"compose": "compose_ns", "prefetch_prepare_pair": "prefetch_prepare_pair_ns"}).items()},
             "c05_baseline_steady_timing": baseline["timing"]["by_phase"]["steady"],
             "c05_baseline_steady_fps": baseline["timing"]["steady_submission"]["fps_or_hz"],
         })

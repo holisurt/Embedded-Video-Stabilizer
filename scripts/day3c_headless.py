@@ -102,6 +102,7 @@ class InputFrame:
     decode_ns: int
     convert_ns: int
     prepare_ns: int = 0
+    paired_pixels: NDArray[np.uint8] | None = None
 
 
 def pace(decoder, quaternions, emit) -> dict:
@@ -132,7 +133,7 @@ def pace(decoder, quaternions, emit) -> dict:
             sleep(remaining / 1e9)
         admitted = perf_counter_ns()
         pending.append(InputFrame(i, decoded.pixels, deadline, admitted, decoded.decode_ns,
-                                  decoded.convert_ns, decoded.prepare_ns))
+                                  decoded.convert_ns, decoded.prepare_ns, decoded.paired_pixels))
         peak = max(peak, len(pending))
         plan = smoother.push(quaternion)
         smoothing_ns = perf_counter_ns() - admitted
@@ -205,7 +206,7 @@ class RenderAndSubmit:
     def prepare_upload(self, pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
         return self.upload_rectifier.apply(pixels)
 
-    def submit(self, stabilized: NDArray[np.uint8], rectified: NDArray[np.uint8]) -> tuple[int, int]:
+    def submit(self, stabilized: NDArray[np.uint8], source: InputFrame) -> tuple[int, int]:
         return self.encoder.submit(stabilized)
 
     def __call__(self, frame: InputFrame, pose: SmoothedOrientation, ready_ns: int, ready_id: int,
@@ -235,7 +236,7 @@ class RenderAndSubmit:
             # The arena was zeroed before the clock. Masked copy only writes valid pixels.
             cv2.copyTo(raw, mask, target)
         audited = perf_counter_ns()
-        conversion_ns, pipe_ns = self.submit(target, upload)
+        conversion_ns, pipe_ns = self.submit(target, frame)
         submitted = perf_counter_ns()
         native = timing.as_dict()
         del native["frame_id"]

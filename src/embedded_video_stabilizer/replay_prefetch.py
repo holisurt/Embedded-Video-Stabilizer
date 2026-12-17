@@ -22,13 +22,14 @@ class DecodedReplayFrame:
     decode_ns: int
     convert_ns: int
     prepare_ns: int = 0
+    paired_pixels: NDArray[np.uint8] | None = None
 
 
 class ReplayDecoder:
     """Decode ahead without touching the sensor timeline or GPU context."""
 
     def __init__(self, source: Path, size: tuple[int, int], *, fps: int, capacity: int,
-                 prepare: Callable[[NDArray[np.uint8]], NDArray[np.uint8]] | None = None) -> None:
+                 prepare: Callable[[NDArray[np.uint8]], tuple[NDArray[np.uint8], NDArray[np.uint8]]] | None = None) -> None:
         if capacity < 1:
             raise ValueError("Replay prefetch requires a positive capacity")
         self.source, self.size, self.fps = source, size, fps
@@ -57,10 +58,11 @@ class ReplayDecoder:
                     bgrx = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
                     converted = perf_counter_ns()
                     prepare_ns = 0
+                    paired = None
                     if self.prepare is not None:
-                        bgrx = self.prepare(bgrx)
+                        bgrx, paired = self.prepare(bgrx)
                         prepare_ns = perf_counter_ns() - converted
-                    record = DecodedReplayFrame(bgrx, decoded - started, converted - decoded, prepare_ns)
+                    record = DecodedReplayFrame(bgrx, decoded - started, converted - decoded, prepare_ns, paired)
                     while not self._stop.is_set():
                         try:
                             self.frames.put(record, timeout=0.1)

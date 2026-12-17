@@ -8,6 +8,7 @@ from unittest.mock import patch
 
 import numpy as np
 
+from embedded_video_stabilizer.replay_prefetch import ReplayDecoder
 from embedded_video_stabilizer.stab.warp import WarpRequest, center_zoom, warp_cpu
 from scripts import day3c_headless as c05, day3c_lan as c06, lan_roll_preview
 
@@ -48,11 +49,25 @@ class C06LanTest(TestCase):
             rng = np.random.default_rng(42)
             raw = rng.integers(0, 256, (size[1], size[0], 4), dtype=np.uint8)
             stabilized = rng.integers(0, 256, raw.shape, dtype=np.uint8)
-            render.submit(stabilized, raw)
+            rectified, panel = render.prefetch_pair(raw)
+            render.submit(stabilized, c05.InputFrame(0, rectified, 0, 0, 0, 0, paired_pixels=panel))
             left = encoder.frame[:, :size[0], :3]
             expected, _ = warp_cpu(raw[..., :3].copy(), WarpRequest(size, center_zoom(size, c05.ZOOM)))
             np.testing.assert_array_equal(left, expected)
             np.testing.assert_array_equal(encoder.frame[:, size[0]:], stabilized)
+
+    def test_prefetch_keeps_paired_pixels_associated_with_each_frame(self):
+        input_frames = [np.full((2, 4, 3), n, np.uint8) for n in range(1, 4)]
+
+        def prepare(frame):
+            return frame, np.asarray(frame * 2, dtype=np.uint8)
+
+        with patch("embedded_video_stabilizer.replay_prefetch.decode_video", return_value=(r for r in input_frames)):
+            with ReplayDecoder(Path("mock"), (4, 2), fps=30, capacity=1, prepare=prepare) as decoder:
+                out = list(decoder)
+        self.assertEqual([int(r.pixels[0, 0, 0]) for r in out], [1, 2, 3])
+        self.assertEqual([int(r.paired_pixels[0, 0, 0]) for r in out], [2, 4, 6])
+        self.assertTrue(all(r.prepare_ns > 0 for r in out))
 
     def test_single_live_encoder_and_unchanged_roll_transport(self):
         encoder = c06.LanEncoder(Path("sent.ts"), c05.SIZE, "10.42.0.2", "10.42.0.1", 5600)
