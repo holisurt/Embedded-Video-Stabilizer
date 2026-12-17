@@ -1,8 +1,12 @@
 """Phase 3C C01 operator-controlled checkerboard acquisition and offline validation."""
 
 import argparse
+from contextlib import ExitStack
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
+from sys import maxsize
+from threading import Condition, Event, Thread
 from typing import Callable
 from uuid import uuid4
 
@@ -10,10 +14,11 @@ import cv2
 import numpy as np
 
 from embedded_video_stabilizer import day3, temporary_rig as roll
-from embedded_video_stabilizer.capture import CameraFrame, CameraSource
+from embedded_video_stabilizer.capture import CameraFrame, CameraSource, boottime_ns
 from embedded_video_stabilizer.live_roll import FIT_MANIFEST
 from embedded_video_stabilizer.recording import profile_git_state, read_json, write_json
 from scripts import c01_model as model
+from scripts.c01_preview import Preview
 
 PROTOCOL = "phase3c-c01-intrinsics-v1"
 BURST_FRAMES = 2 * roll.FPS
@@ -74,26 +79,90 @@ def verify_signature(configuration: dict, crop: str, expected: dict) -> None:
         raise ValueError(f"Camera signature differs from the accepted Prototype V1 signature: {actual}")
 
 
-def snapshot(signature: dict, camera_factory=CameraSource) -> tuple[dict, CameraFrame]:
-    """Use one bounded 540p30 burst after the operator has stopped moving the chart."""
-    count = 0
-    previous = None
-    with camera_factory(roll.SIZE, fps=roll.FPS, capacity=24, rotate_180=False, verify_transform=True,
-                        observe=lambda *_args: None, limit_frames=BURST_FRAMES) as camera:
-        verify_signature(camera.configuration, signature["scaler_crop"], signature)
-        for frame in camera.frames():
-            if str(frame.scaler_crop) != signature["scaler_crop"]:
-                raise ValueError("Per-frame ScalerCrop differs from the accepted Prototype V1 signature")
-            roll.validate_camera_frame(frame, count, previous)
-            count += 1
-            previous = frame
-    if count != BURST_FRAMES or camera.dropped or previous is None or camera.error is not None:
-        raise RuntimeError("Incomplete C01 camera burst") from camera.error
-    return camera.configuration, previous
+@dataclass(frozen=True)
+class Shot:
+    trigger_ns: int
+    first: CameraFrame
+    last: CameraFrame
+
+
+class LiveShots:
+    """Drain one bounded CameraSource while the operator positions each pose."""
+
+    def __init__(self, camera: CameraSource, signature: dict, preview: Preview | None):
+        self.camera, self.signature, self.preview = camera, signature, preview
+        self.condition = Condition()
+        self.stop = Event()
+        self.error: Exception | None = None
+        self.trigger_ns: int | None = None
+        self.first: CameraFrame | None = None
+        self.result: Shot | None = None
+
+    def __enter__(self):
+        verify_signature(self.camera.configuration, self.signature["scaler_crop"], self.signature)
+        self.worker = Thread(target=self.drain, name="c01-camera-drain")
+        self.worker.start()
+        return self
+
+    def __exit__(self, exc_type, *_exc):
+        self.stop.set()
+        self.worker.join()
+        if exc_type is None:
+            with self.condition:
+                self.check()
+
+    def check(self) -> None:
+        if self.error is not None:
+            raise RuntimeError(f"C01 live camera failed: {self.error}") from self.error
+        if self.camera.dropped or self.camera.error is not None:
+            raise RuntimeError("C01 camera queue dropped frames or the producer failed") from self.camera.error
+
+    def drain(self) -> None:
+        previous = None
+        try:
+            for frame in self.camera.frames():
+                if self.stop.is_set():
+                    return
+                if str(frame.scaler_crop) != self.signature["scaler_crop"]:
+                    raise ValueError("Per-frame ScalerCrop differs from the accepted Prototype V1 signature")
+                roll.validate_camera_frame(frame, 0 if previous is None else previous.frame_id + 1, previous)
+                previous = frame
+                with self.condition:
+                    self.check()
+                    if self.trigger_ns is not None and frame.sensor_timestamp_ns > self.trigger_ns:
+                        if self.first is None:
+                            self.first = frame
+                        if frame.frame_id - self.first.frame_id == BURST_FRAMES - 1:
+                            self.result = Shot(self.trigger_ns, self.first, frame)
+                            self.trigger_ns = None
+                            self.condition.notify()
+                if self.preview is not None:
+                    self.preview.publish(frame)
+            raise RuntimeError("C01 live camera ended unexpectedly")
+        except Exception as error:
+            with self.condition:
+                if not self.stop.is_set():
+                    self.error = error
+                    self.condition.notify_all()
+
+    def shot(self) -> Shot:
+        with self.condition:
+            self.check()
+            self.trigger_ns = boottime_ns()
+            self.first = self.result = None
+            try:
+                ready = self.condition.wait_for(lambda: self.result is not None or self.error is not None, timeout=5)
+                self.check()
+                if not ready or self.result is None:
+                    raise TimeoutError("C01 timed out waiting for 60 post-SHOT camera frames")
+                return self.result
+            finally:
+                self.trigger_ns = None
 
 
 def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
-            frozen_manifest: str | None) -> dict:
+            frozen_manifest: str | None, *, preview_port: int | None = None,
+            camera_factory=CameraSource) -> dict:
     cues = FIT_CUES if role == "fit" else HOLDOUT_CUES
     (target / "images").mkdir()
     reference = target / "camera-reference"
@@ -104,36 +173,52 @@ def collect(target: Path, role: str, signature: dict, board: dict, proof: Path,
     records = []
     session = {"role": role, "session_id": uuid4().hex, "board": board, "camera_signature": signature,
                "accepted_camera_fit_manifest_sha256": FIT_MANIFEST, "frozen_manifest_sha256": frozen_manifest,
-               "requested_fps": roll.FPS, "burst_frames": BURST_FRAMES,
+               "requested_fps": roll.FPS, "burst_frames": BURST_FRAMES, "shot_schema": 2,
+               "preview_port": preview_port,
                "sensor_clock": "libcamera SensorTimestamp (CLOCK_BOOTTIME ns)",
                "observation_clock": "CLOCK_BOOTTIME ns at Picamera2 post_callback entry", "attempts": records}
     try:
-        for slot, cue in enumerate(cues, start=1):
-            print(f"POSE {slot:02d}/{len(cues)} {cue}. Keep the entire checkerboard and white margin in frame.",
-                  flush=True)
-            for attempt in range(1, MAX_ATTEMPTS + 1):
-                day3.require_local_confirmation("SHOT")
-                configuration, frame = snapshot(signature)
-                image = frame.pixels[:, :, :3]
-                relative = f"images/{slot:02d}-{attempt}.png"
-                if not cv2.imwrite(str(target / relative), image):
-                    raise OSError(f"Failed to save original camera image {relative}")
-                record = {
-                    "slot": slot, "attempt": attempt, "cue": cue, "image": relative, "selected": False,
-                    "camera_configuration": configuration, "scaler_crop": str(frame.scaler_crop),
-                    "frame_id": frame.frame_id, "sequence": frame.camera_sequence,
-                    "sensor_ns": frame.sensor_timestamp_ns, "observed_ns": frame.host_observation_ns,
-                    "exposure_us": frame.exposure_us,
-                }
-                records.append(record)
-                if model.detect(image) is not None:
-                    record["selected"] = True
-                    print(f"PASS checkerboard detection {relative}", flush=True)
-                    break
-                print(f"FAIL checkerboard detection {relative}. Improve lighting, focus or framing and retry.",
+        with ExitStack() as stack:
+            preview = stack.enter_context(Preview(preview_port)) if preview_port is not None else None
+            camera = stack.enter_context(camera_factory(
+                roll.SIZE, fps=roll.FPS, capacity=24, rotate_180=False, verify_transform=True,
+                observe=lambda *_args: None, limit_frames=maxsize,
+            ))
+            live = stack.enter_context(LiveShots(camera, signature, preview))
+            if preview is not None:
+                print(f"C01 preview listening on Pi 127.0.0.1:{preview_port}", flush=True)
+            for slot, cue in enumerate(cues, start=1):
+                print(f"POSE {slot:02d}/{len(cues)} {cue}. Keep the entire checkerboard and white margin in frame.",
                       flush=True)
-            else:
-                raise ValueError(f"Checkerboard detection failed on all attempts for pose {slot}")
+                if preview is not None:
+                    preview.set_cue(f"POSE {slot:02d}/{len(cues)}  {cue}")
+                for attempt in range(1, MAX_ATTEMPTS + 1):
+                    day3.require_local_confirmation("SHOT")
+                    shot = live.shot()
+                    frame = shot.last
+                    image = frame.pixels[:, :, :3]
+                    relative = f"images/{slot:02d}-{attempt}.png"
+                    if not cv2.imwrite(str(target / relative), image):
+                        raise OSError(f"Failed to save original camera image {relative}")
+                    record = {
+                        "slot": slot, "attempt": attempt, "cue": cue, "image": relative, "selected": False,
+                        "camera_configuration": camera.configuration, "scaler_crop": str(frame.scaler_crop),
+                        "frame_id": BURST_FRAMES-1, "burst_frame_index": BURST_FRAMES-1,
+                        "source_frame_id": frame.frame_id, "first_source_frame_id": shot.first.frame_id,
+                        "first_sequence": shot.first.camera_sequence, "first_sensor_ns": shot.first.sensor_timestamp_ns,
+                        "shot_boottime_ns": shot.trigger_ns, "sequence": frame.camera_sequence,
+                        "sensor_ns": frame.sensor_timestamp_ns, "observed_ns": frame.host_observation_ns,
+                        "exposure_us": frame.exposure_us,
+                    }
+                    records.append(record)
+                    if model.detect(image) is not None:
+                        record["selected"] = True
+                        print(f"PASS checkerboard detection {relative}", flush=True)
+                        break
+                    print(f"FAIL checkerboard detection {relative}. Improve lighting, focus or framing and retry.",
+                          flush=True)
+                else:
+                    raise ValueError(f"Checkerboard detection failed on all attempts for pose {slot}")
     finally:
         write_json(target / "capture.json", session)
     return {"acceptance": "PASS", "selected_views": len(cues), "attempts": len(records)}
@@ -168,7 +253,10 @@ def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], li
         raise ValueError("C01 checkerboard metadata is inconsistent")
     views, hashes = [], []
     slot, attempt = 1, 1
-    last_ns = -1
+    last_ns = last_source_id = -1
+    schema = info.get("shot_schema", 1)
+    if schema not in (1, 2):
+        raise ValueError("Unsupported C01 shot schema")
     for row in info["attempts"]:
         verify_signature(row["camera_configuration"], row["scaler_crop"], signature)
         name = f"images/{slot:02d}-{attempt}.png"
@@ -178,6 +266,14 @@ def load_capture(path: Path, role: str) -> tuple[dict, str, list[model.View], li
                 or row["frame_id"] != BURST_FRAMES-1 or row["sequence"] is None
                 or not last_ns < row["sensor_ns"] <= row["observed_ns"] or row["exposure_us"] <= 0):
             raise ValueError("C01 image capture lineage is inconsistent")
+        if schema == 2:
+            if (row["burst_frame_index"] != BURST_FRAMES-1
+                    or row["first_source_frame_id"] <= last_source_id
+                    or row["source_frame_id"] - row["first_source_frame_id"] != BURST_FRAMES-1
+                    or row["sequence"] - row["first_sequence"] != BURST_FRAMES-1
+                    or not last_ns < row["shot_boottime_ns"] < row["first_sensor_ns"] < row["sensor_ns"]):
+                raise ValueError("C01 post-SHOT burst lineage is inconsistent")
+            last_source_id = row["source_frame_id"]
         last_ns = row["sensor_ns"]
         if row["selected"]:
             image = cv2.imread(str(path / name), cv2.IMREAD_UNCHANGED)
@@ -287,6 +383,7 @@ def main() -> int:
     capture.add_argument("--board-id", required=True)
     capture.add_argument("--square-mm", required=True, type=float)
     capture.add_argument("--frozen", type=Path)
+    capture.add_argument("--preview-port", type=int, help="Enable MJPEG on this Pi loopback port")
     fit = stages.add_parser("fit")
     fit.add_argument("--capture", required=True, type=Path)
     validation = stages.add_parser("validate")
@@ -303,6 +400,8 @@ def main() -> int:
             raise day3.Blocked("Choose a fresh C01 directory outside every input bundle")
         cv2.setNumThreads(1)
         if args.stage == "capture":
+            if args.preview_port is not None and not 1024 <= args.preview_port <= 65535:
+                raise ValueError("Choose a preview port from 1024 through 65535")
             day3.require_pi()
             if day3.checked_evidence(args.accepted_fit, "fit") != FIT_MANIFEST:
                 raise day3.Blocked("Use the pinned accepted Prototype V1 fit")
@@ -321,7 +420,8 @@ def main() -> int:
                                "Two seconds per shot, plus operator positioning.",
                                "Keep the 0-degree mount and lens fixed. Move the flat checkerboard between shots.")
             return execute(args.output, f"capture-{args.role}",
-                           lambda target: collect(target, args.role, signature, board, args.accepted_fit, seal))
+                           lambda target: collect(target, args.role, signature, board, args.accepted_fit, seal,
+                                                  preview_port=args.preview_port))
         if args.stage == "fit":
             return execute(args.output, "fit", lambda target: fit_intrinsics(target, args.capture))
         return execute(args.output, "validate", lambda target: validate_intrinsics(target, args.capture, args.frozen))

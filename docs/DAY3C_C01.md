@@ -4,9 +4,20 @@
 
 ## Target preparation
 
-Print a black-and-white checkerboard with **9 columns × 6 rows of inner corners**. Its printed pattern has **10 × 7 squares**. Use a nominal **25 mm pitch**, so the printed pattern is about **250 × 175 mm** before the white margin. A4 landscape fits at actual size. Use at least 10 mm of clear white margin on all sides, with print scaling disabled. Mount the glossy-free print flat on a rigid backing. Use even lighting and avoid reflections, shadows, bends and blur. Measure several pitches horizontally and vertically with a ruler to verify square cells and record the actual pitch in millimetres. Use one board ID and the same physical board for both data sets.
+Use a flat checkerboard with **10 × 7 squares** and **9 columns × 6 rows of inner corners**. Keep one board ID, physical target and measured pitch for both data sets.
 
-Keep the focus, lens, mount and stream configuration fixed. Keep the complete pattern and white margin inside the frame. For corner shots, bring the *inner corners* near the relevant two edges. Roughly 0.3–0.6 m is a starting distance for a board of this size. Adjust for the visible pattern rather than relying on a fixed distance.
+### iPad Air 5 display target
+
+1. Save the original PNG to Photos. Rotate the iPad to landscape, open the image full-screen and tap to hide the controls. Keep the entire PNG visible at its original aspect ratio, including all four white margins. Avoid pinch zoom, crops, stretching and split-screen. Keep this presentation fixed for fit and holdout. [iPad Air 5 checkerboard PNG](C01_checkerboard_iPad_Air_5_landscape.png)
+2. The image is 2360 × 1640 px with 192 × 192 px cells and white margins of 220 px on each side and 148 px at top and bottom. This gives about 18.47 mm per square if the image fills the iPad Air 5 native 264 ppi display. Use the actual on-screen measurement for calibration. [Apple iPad Air 5 specifications](https://support.apple.com/en-us/111887)
+3. Measure center-to-center grid pitch with a ruler against the display without pressing the glass. Measure from the first to last inner corner along one row and divide by **8**. Measure from the first to last inner corner along one column and divide by **5**. Record both spans in millimetres. If the two pitch estimates agree within the ruler's measurement precision, use their mean for `--square-mm`. If they disagree, check the aspect ratio and remeasure before capturing.
+4. Use a stable brightness and avoid reflected lights, smudges, visible banding and moiré. Inspect the captured Pi PNGs at normal size. Adjust the display angle, lighting or brightness if artifacts obscure corners. Hold the tablet still for each shot. Keep the same image, display scale and measured pitch through both data sets.
+
+### Printed target
+
+For a printed alternative, use the 25 mm A4 landscape board with at least 10 mm of clear white margin. Print at actual size with scaling disabled and mount the matte print flat on rigid backing. Measure both axes using the same span method. [A4 checkerboard PDF](C01_checkerboard_A4_10x7_25mm.pdf)
+
+Keep the focus, lens, mount and stream configuration fixed. Keep the complete pattern and white margin inside the frame. For corner shots, bring the *inner corners* near the relevant two edges. Adjust shooting distance for the visible pattern and the target size.
 
 ## Coordinate and model contract
 
@@ -14,11 +25,13 @@ Keep the focus, lens, mount and stream configuration fixed. Keep the complete pa
 - Camera axes are right-handed with +X image right, +Y image down and +Z forward. Checkerboard object points are `[column * square_mm, row * square_mm, 0]` in detector order. The origin is an inner corner that an unmarked board can exchange with its opposite corner under 180° rotation. Per-view OpenCV pose maps the board into the camera as `X_camera = R_board_to_camera @ X_board + t_board_origin_camera`. These poses describe the checkerboard only.
 - `K` is the zero-skew pinhole matrix in pixels. `D` is the OpenCV normalized-coordinate Brown–Conrady vector `[k1, k2, p1, p2, k3]`. The model maps ideal rays to distorted input pixels. C01 reports the original distorted-plane K. A rectified K and valid rectification region depend on the later output geometry decision.
 - Signature validation pins the Phase 3A sealed fit as camera provenance. It checks 0° identity transform, XRGB8888 960×540 main stream including stride and frame size, 10-bit 1920×1080 sensor stream, requested 30 FPS and `ScalerCrop (688, 700, 1920, 1080)`. Each burst also checks consecutive sequence IDs, monotonic sensor timestamps with intervals ≤50 ms, camera observations on the documented BOOTTIME clock and zero capture-queue drops.
-- A PASS applies to the observed image footprint, board flatness and the accepted camera configuration. Treat changes to focus, active crop, stream size, sensor mode or orientation as a new calibration requirement. The experiment does not quantify rolling shutter, optical accuracy beyond sampled regions or uncertainty from board printing/flatness. The output schema is intrinsics-only and does not satisfy the measured production calibration contract.
+- A PASS applies to the observed image footprint, target geometry and the accepted camera configuration. Treat changes to focus, active crop, stream size, sensor mode or orientation as a new calibration requirement. The experiment does not quantify rolling shutter, optical accuracy beyond sampled regions or uncertainty from target scale, flatness or display artifacts. The output schema is intrinsics-only and does not satisfy the measured production calibration contract.
 
 ## Collection and acceptance
 
-Capture 20 selected **fit** views and 8 selected **holdout** views after freezing a passing fit. Each starts with foreground `READY`. Reposition for each cue, hold steady and enter `SHOT`. Each shot takes a bounded 60-frame burst and saves its final frame. The software keeps unsuccessful detection shots as lossless PNGs. A pose allows up to three detection attempts. Capture selects the first complete SB checkerboard detection for each cue before reprojection is evaluated. A failed stage remains sealed. Use a fresh run on retry.
+Capture 20 selected **fit** views and 8 selected **holdout** views after freezing a passing fit. Each starts with foreground `READY` and opens one camera stream for the session. Reposition for each cue, hold steady and enter `SHOT`. The tool takes the first 60 consecutive camera frames with sensor timestamps strictly after the SHOT mark on CLOCK_BOOTTIME and saves the last frame. The software keeps unsuccessful detection shots as lossless PNGs. A pose allows up to three detection attempts. Capture selects the first complete SB checkerboard detection for each cue before reprojection is evaluated. A failed stage remains sealed. Use a fresh run on retry.
+
+Either capture role can enable MJPEG with `--preview-port 8765`. On the laptop, open the SSH forward in the handoff and browse to `http://127.0.0.1:8765/` after the Pi prints its listening address. One browser stream at about 10 FPS shows the four image-corner regions, pose number and cue. Overlay and JPEG work use a copy and a single latest-frame slot. Closing or refreshing the page leaves the camera and SHOT collection running. Enable the preview when positioning and keep using the SSH terminal for commands. The legacy `frame_id` remains 59 for the saved frame. New bundles also store the burst index, first and last continuous source IDs, first and last sequence and sensor timestamps, and the SHOT mark.
 
 The operator should review the chart, mount, cues and original PNGs. The software applies these gates at the native image dimensions.
 

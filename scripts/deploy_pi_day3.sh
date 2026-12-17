@@ -34,7 +34,8 @@ fi
 if [[ ${3:-} == --c01 ]]; then
     git cat-file -e "$revision:scripts/day3c_intrinsics.py"
     git cat-file -e "$revision:scripts/c01_model.py"
-    paths+=(scripts/day3c_intrinsics.py scripts/c01_model.py)
+    git cat-file -e "$revision:scripts/c01_preview.py"
+    paths+=(scripts/day3c_intrinsics.py scripts/c01_model.py scripts/c01_preview.py)
 fi
 
 connector=(ssh -F /dev/null -o BatchMode=yes -o StrictHostKeyChecking=yes -o ConnectTimeout=6 "$endpoint")
