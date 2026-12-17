@@ -29,7 +29,11 @@ frame. At source EOF the tail is released in order with shrinking future
 support. This fixed run has one clip and one timestamp epoch.
 
 CPU rectification, the 1.12× crop, and C04's shared sampling validity rule
-apply before hardware H.264 encoding. The 16-frame lookahead queue and the
+apply before hardware H.264 encoding. The packed fixed-point remap uses OpenCV's same linear interpolation.
+The sealed fixture has full rectified source support. Its GPU geometric mask
+can be passed through directly, and the audit checks exact equality against
+the explicit C04 projected-support mask for every frame.
+The 16-frame lookahead queue and the
 synchronous encoder pipe exert backpressure. The implementation retains the
 actual submitted BGRA frames and geometry masks in a preallocated audit arena
 outside the application queues. It scores them against CPU using the sealed

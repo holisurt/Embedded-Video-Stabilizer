@@ -26,7 +26,7 @@ from embedded_video_stabilizer.recording import (
 from embedded_video_stabilizer.replay_prefetch import DecodedReplayFrame, ReplayDecoder
 from embedded_video_stabilizer.stab.orientation import to_rotation_matrix
 from embedded_video_stabilizer.stab.smoothing import OrientationSmoother, SmoothedOrientation
-from embedded_video_stabilizer.stab.warp import center_zoom, rotation_warp, warp_cpu
+from embedded_video_stabilizer.stab.warp import WarpRequest, center_zoom, rotation_warp, warp_cpu
 from embedded_video_stabilizer.telemetry import intervals, percentiles_ns, pi_health
 from scripts import day3c_gpu
 
@@ -157,18 +157,30 @@ def pace(decoder, quaternions, emit) -> dict:
             "eof_ns": drain_start, "eof_pipeline_drain_ns": drained - drain_start}
 
 
+def rectification_support(rectifier: c03.Rectifier, request: WarpRequest) -> NDArray[np.uint8]:
+    if rectifier.support is None:
+        return np.full((SIZE[1], SIZE[0]), 255, dtype=np.uint8)
+    support = cv2.warpPerspective(rectifier.support, request.output_to_source, SIZE,
+                                  flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
+                                  borderMode=cv2.BORDER_CONSTANT)
+    return cv2.compare(support, 1.0, cv2.CMP_GE)
+
+
 class UploadRectifier:
     """Apply the C03 rectification to the decoder's packed BGRA input for GLES."""
 
     def __init__(self, rectifier: c03.Rectifier) -> None:
         self.maps = None if rectifier.maps is None else cv2.convertMaps(*rectifier.maps, cv2.CV_16SC2)
-        self.outside = None if rectifier.support is None else rectifier.support == 0
+        self.outside = None
+        if rectifier.support is not None and np.any(rectifier.support == 0):
+            self.outside = rectifier.support == 0
 
     def apply(self, pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
         if self.maps is None:
             return pixels
         rectified = cv2.remap(pixels, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        rectified[self.outside] = 0
+        if self.outside is not None:
+            rectified[self.outside] = 0
         return rectified
 
 
@@ -178,6 +190,7 @@ class RenderAndSubmit:
     def __init__(self, backend: NativeWarp, encoder: HardwareEncoder, rectifier: c03.Rectifier) -> None:
         self.backend, self.encoder, self.rectifier = backend, encoder, rectifier
         self.upload_rectifier = UploadRectifier(rectifier)
+        self.full_rectified_support = rectifier.support is None or bool(np.all(rectifier.support == 1))
         w, h = SIZE
         self.pixels = np.empty((COUNT, h, w, 4), dtype=np.uint8)
         self.geometry = np.empty((COUNT, (h * w + 7) // 8), dtype=np.uint8)
@@ -204,15 +217,15 @@ class RenderAndSubmit:
         # A geometric-invalid pixel must have all four bytes zero.
         pixel_words = raw.view(np.uint32).reshape(alpha.shape)
         raw_invalid_black = not np.any(pixel_words[~geometry])
-        mask = alpha
-        if self.rectifier.support is not None:
-            support = cv2.warpPerspective(self.rectifier.support, request.output_to_source, SIZE,
-                                          flags=cv2.INTER_LINEAR | cv2.WARP_INVERSE_MAP,
-                                          borderMode=cv2.BORDER_CONSTANT)
-            mask = cv2.bitwise_and(alpha, cv2.compare(support, 1.0, cv2.CMP_GE))
         target = self.pixels[index]
-        # The arena was zeroed before the clock. Masked copy only writes valid pixels.
-        cv2.copyTo(raw, mask, target)
+        if self.full_rectified_support:
+            # Geometric-valid GPU samples lie in the source image. Full rectified support adds no holes.
+            # The offline audit verifies exact equality with the explicit C04 support rule on each frame.
+            np.copyto(target, raw)
+        else:
+            mask = cv2.bitwise_and(alpha, rectification_support(self.rectifier, request))
+            # The arena was zeroed before the clock. Masked copy only writes valid pixels.
+            cv2.copyTo(raw, mask, target)
         audited = perf_counter_ns()
         conversion_ns, pipe_ns = self.encoder.submit(target)
         submitted = perf_counter_ns()
@@ -287,6 +300,8 @@ def compare(reference: Path, out: Path, renderer: RenderAndSubmit) -> dict:
         gpu = renderer.pixels[i]
         gpu_mask = gpu[..., 3] == 255
         gpu_geometry = np.unpackbits(renderer.geometry[i], count=cpu_geometry.size).reshape(cpu_geometry.shape)
+        explicit_gpu_mask = (gpu_geometry != 0) & (rectification_support(rectifier, request) != 0)
+        mask_matches_c04_support = np.array_equal(gpu_mask, explicit_gpu_mask)
         gpu_color = gpu[..., :3]
         pair = day3c_gpu.Pair(
             cpu, gpu_color, cpu_mask, gpu_mask,
@@ -297,9 +312,10 @@ def compare(reference: Path, out: Path, renderer: RenderAndSubmit) -> dict:
         projected = world @ expected_pose.T @ rectifier.calibration.K.T @ zoom.T
         stats, histogram = day3c_gpu.analyze_pair(pair, projected[:, :2] / projected[:, 2:3])
         total += histogram
-        stats["pass"] = stats["pass"] and orientation_delta <= 1e-8
+        stats["pass"] = stats["pass"] and orientation_delta <= 1e-8 and mask_matches_c04_support
         record = {"frame_id": i, "container_pts_ns": pts, "timestamp_ns": int(cpu_pose["timestamp_ns"]),
-                  **stats, "pose_matrix_max_delta": orientation_delta}
+                  **stats, "pose_matrix_max_delta": orientation_delta,
+                  "mask_matches_explicit_c04_support": mask_matches_c04_support}
         records.append(record)
         if worst is None or (record["maximum"], record["mae"]) > (worst["maximum"], worst["mae"]):
             worst = record
@@ -311,9 +327,11 @@ def compare(reference: Path, out: Path, renderer: RenderAndSubmit) -> dict:
     return day3c_gpu.color_statistics(total) | {
         "frames": len(records), "worst_frame": worst,
         "failed_frame_ids": [r["frame_id"] for r in records if not r["pass"]],
-        "gates_per_frame": day3c_gpu.GATES | {"pose_matrix_max_delta": 1e-8, "invalid_black": True},
+        "gates_per_frame": day3c_gpu.GATES | {"pose_matrix_max_delta": 1e-8, "invalid_black": True,
+                                                  "mask_matches_explicit_c04_support": True},
         "common_valid_fraction": sum(r["common_valid_pixels"] for r in records) / n_pixels,
         "mask_mismatch_pixels": sum(r["mask_mismatch_pixels"] for r in records),
+        "gpu_frames_exact_explicit_support": sum(r["mask_matches_explicit_c04_support"] for r in records),
         "geometric_mismatch_pixels": sum(r["geometric_mismatch_pixels"] for r in records),
         "landmark_max_px": max(r["landmark_max_px"] for r in records),
         "pose_matrix_max_delta": max(r["pose_matrix_max_delta"] for r in records),
@@ -399,7 +417,8 @@ def run(reference: Path, parity: Path, library: Path, output: Path) -> dict:
                               "crop_zoom": ZOOM, "opencv_threads": cv2.getNumThreads(), "hardware_encoder": "h264_v4l2m2m", "bitrate": BITRATE,
                               "i420_backend": encoder.converter.backend, "min_steady_fps": MIN_STEADY_FPS,
                               "imu_to_camera_offset_ns": replay.alignment.imu_to_camera_offset_ns,
-                              "camera_clock": replay.alignment.camera.name, "imu_clock": replay.alignment.imu.name},
+                              "camera_clock": replay.alignment.camera.name, "imu_clock": replay.alignment.imu.name,
+                              "full_rectified_support": renderer.full_rectified_support},
             "accounting": accounting, "gates": gates, "parity": comparison, "decoded_video": video,
             "capture_devices_opened": [],
             "timing": {
