@@ -127,3 +127,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 - Host PASS on `experiment/lan-roll-preview`. The 20-second synthetic UDP loopback muxed and decoded 600/600 frames with zero queue drops and zero missing PTS slots. Steady receiver filter cadence was 30.000 FPS. Host smoke, SystemC and four native CTests passed.
 - The 540p30 native IMU and V3D roll workload retains its approved parameters and guards. The LAN sender defaults to hardware H.264 and reports separate queue, mux and timing metrics. Pi hardware encoding, Ethernet delivery and presentation are UNVERIFIED. [Deployment and operator handoff](reports/handoff/D3B-LAN-001.md)
+
+## D3C-C01 · Prototype V1 camera intrinsics
+
+- The operator reported LAN roll PASS on Pi from the Phase 3B follow-on. GPU, encoder and receiver retained 600/600 frames at 30.113 steady GPU FPS, with a 9.9045 ms maximum IMU interval and zero gaps/drops. Latency optimization remains pending.
+- C01 software PASS on host. The checkerboard workflow verifies the accepted 540p30 camera signature, retains lossless originals, freezes a 20-view K/D fit, checks an independent eight-view holdout and seals each stage. Regression passed 92 unit tests, 35 integrations, SystemC and four native CTests. The opt-in LAN loopback was skipped in this run.
+- SOFTWARE READY — OPERATOR EXPERIMENT REQUIRED. Physical intrinsics remain UNVERIFIED. C02–C06 are PLANNED. [Operator commands and host verification](reports/handoff/D3C-C01.md)

@@ -47,3 +47,7 @@ Use a bounded dedicated writer for FFplay rawvideo, finish a partial frame befor
 ### ADR-26 LAN roll preview experiment
 
 Use one full-height paired composite and one live H.264 encoder, downstream of the existing matched native GPU callback. A bounded composition queue and the existing bounded preview writer isolate rawvideo pipe backpressure. Report FFmpeg mux counts, receiver filter counts and same-clock latency at their respective observation boundaries. The Ethernet workload has its own operator trial and evidence directory. [Operator handoff](../reports/handoff/D3B-LAN-001.md)
+
+### ADR-27 Prototype V1 intrinsics and independent holdout
+
+Capture checkerboard images in the accepted unwarped 540p30 main stream. Bind geometry to the sealed Phase 3A camera signature and keep all attempted PNGs. Fit one five-coefficient OpenCV pinhole model on the designated 20-view fit set. Freeze it before eight new holdout captures and score held-out corners independently of each view's pose solution. Publish an intrinsics-only artifact after the holdout passes. [C01 contract and gates](DAY3C_C01.md)
