@@ -101,6 +101,7 @@ class InputFrame:
     admitted_ns: int
     decode_ns: int
     convert_ns: int
+    prepare_ns: int = 0
 
 
 def pace(decoder, quaternions, emit) -> dict:
@@ -130,7 +131,8 @@ def pace(decoder, quaternions, emit) -> dict:
         if remaining > 0:
             sleep(remaining / 1e9)
         admitted = perf_counter_ns()
-        pending.append(InputFrame(i, decoded.pixels, deadline, admitted, decoded.decode_ns, decoded.convert_ns))
+        pending.append(InputFrame(i, decoded.pixels, deadline, admitted, decoded.decode_ns,
+                                  decoded.convert_ns, decoded.prepare_ns))
         peak = max(peak, len(pending))
         plan = smoother.push(quaternion)
         smoothing_ns = perf_counter_ns() - admitted
@@ -200,6 +202,9 @@ class RenderAndSubmit:
         self.records: list[dict] = []
         self.poses: list[SmoothedOrientation] = []
 
+    def prepare_upload(self, pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
+        return self.upload_rectifier.apply(pixels)
+
     def submit(self, stabilized: NDArray[np.uint8], rectified: NDArray[np.uint8]) -> tuple[int, int]:
         return self.encoder.submit(stabilized)
 
@@ -207,7 +212,7 @@ class RenderAndSubmit:
                  smoothing_ns: int, phase: str) -> None:
         start = perf_counter_ns()
         index = frame.frame_id
-        upload = self.upload_rectifier.apply(frame.pixels)
+        upload = self.prepare_upload(frame.pixels)
         request = rotation_warp(self.rectifier.calibration, pose.measured, pose.smoothed, zoom=ZOOM)
         prepared = perf_counter_ns()
         raw, timing = self.backend.process(upload, request, frame_id=index)

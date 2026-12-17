@@ -1,5 +1,6 @@
 """Bounded replay-only decode and BGRX conversion on a persistent worker."""
 
+from collections.abc import Callable
 from contextlib import closing
 from dataclasses import dataclass
 from pathlib import Path
@@ -20,17 +21,20 @@ class DecodedReplayFrame:
     pixels: NDArray[np.uint8]
     decode_ns: int
     convert_ns: int
+    prepare_ns: int = 0
 
 
 class ReplayDecoder:
     """Decode ahead without touching the sensor timeline or GPU context."""
 
-    def __init__(self, source: Path, size: tuple[int, int], *, fps: int, capacity: int) -> None:
+    def __init__(self, source: Path, size: tuple[int, int], *, fps: int, capacity: int,
+                 prepare: Callable[[NDArray[np.uint8]], NDArray[np.uint8]] | None = None) -> None:
         if capacity < 1:
             raise ValueError("Replay prefetch requires a positive capacity")
         self.source, self.size, self.fps = source, size, fps
         self.frames: Queue[DecodedReplayFrame] = Queue(maxsize=capacity)
         self.capacity = capacity
+        self.prepare = prepare
         self.peak = 0
         self._stop = Event()
         self._finished = Event()
@@ -51,7 +55,12 @@ class ReplayDecoder:
                         return
                     decoded = perf_counter_ns()
                     bgrx = cv2.cvtColor(frame, cv2.COLOR_BGR2BGRA)
-                    record = DecodedReplayFrame(bgrx, decoded-started, perf_counter_ns()-decoded)
+                    converted = perf_counter_ns()
+                    prepare_ns = 0
+                    if self.prepare is not None:
+                        bgrx = self.prepare(bgrx)
+                        prepare_ns = perf_counter_ns() - converted
+                    record = DecodedReplayFrame(bgrx, decoded - started, converted - decoded, prepare_ns)
                     while not self._stop.is_set():
                         try:
                             self.frames.put(record, timeout=0.1)

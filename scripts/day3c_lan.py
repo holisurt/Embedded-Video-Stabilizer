@@ -89,6 +89,13 @@ class LanRender(c05.RenderAndSubmit):
             self.panel = np.empty((h, 2 * w, 4), dtype=np.uint8)
         self.compose_ns: list[int] = []
 
+    def prepare_upload(self, pixels):
+        return pixels if self.paired else super().prepare_upload(pixels)
+
+    def __call__(self, frame, pose, ready_ns, ready_id, smoothing_ns, phase):
+        super().__call__(frame, pose, ready_ns, ready_id, smoothing_ns, phase)
+        self.records[-1]["prefetch_rectification_ns"] = frame.prepare_ns
+
     def submit(self, stabilized, rectified) -> tuple[int, int]:
         started = perf_counter_ns()
         if self.paired:
@@ -127,12 +134,15 @@ def send(args) -> dict:
             "native_library_sha256": c04["native_library_sha256"], "fps": c05.FPS,
             "encoded_size_px": size, "panel_size_px": c05.SIZE, "crop_zoom": c05.ZOOM,
             "lookahead_frames": c05.LOOKAHEAD, "opencv_threads": cv2.getNumThreads(),
+            "rectification_boundary": "decode prefetch before admission" if paired else "after pose readiness",
             "udp": encoder.udp, "prefetch_capacity": c05.PREFETCH_CAPACITY, "encoder_application_queue": 0,
             "i420_backend": encoder.converter.backend, "bitrate_bps": encoder.bitrate,
             "ffmpeg_command": encoder.command(), "pi_health_before": health_before,
         }
         write_json(out / "sender-config.json", config)
-        with ReplayDecoder(source, c05.SIZE, fps=c05.FPS, capacity=c05.PREFETCH_CAPACITY) as decoder, encoder:
+        prefetch = render.upload_rectifier.apply if paired else None
+        with (ReplayDecoder(source, c05.SIZE, fps=c05.FPS, capacity=c05.PREFETCH_CAPACITY,
+                            prepare=prefetch) as decoder, encoder):
             counts = c05.pace(decoder, orientations.quaternions, render)
         records = render.records
         for row, stamp, compose_ns in zip(records, replay.frame_timestamps_ns, render.compose_ns, strict=True):
@@ -158,7 +168,7 @@ def send(args) -> dict:
             "pi_clock": "perf_counter_ns; FFmpeg progress separately sampled in CLOCK_BOOTTIME",
             "encoder_mux_drain_ms": encoder.drain_ns / 1e6, "pi_health_after": pi_health(),
             "steady_timing": {n: percentiles_ns(r[k] for r in steady) for n, k in
-                              (c05.TIMINGS | {"compose": "compose_ns"}).items()},
+                              (c05.TIMINGS | {"compose": "compose_ns", "prefetch_rectification": "prefetch_rectification_ns"}).items()},
             "c05_baseline_steady_timing": baseline["timing"]["by_phase"]["steady"],
             "c05_baseline_steady_fps": baseline["timing"]["steady_submission"]["fps_or_hz"],
         })
