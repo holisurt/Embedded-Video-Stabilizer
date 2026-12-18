@@ -170,20 +170,21 @@ def rectification_support(rectifier: c03.Rectifier, request: WarpRequest) -> NDA
 
 
 class UploadRectifier:
-    """Apply the C03 rectification to the decoder's packed BGRA input for GLES."""
+    """Apply the C03 rectification to packed BGRA input for GLES."""
 
     def __init__(self, rectifier: c03.Rectifier) -> None:
         self.maps = None if rectifier.maps is None else cv2.convertMaps(*rectifier.maps, cv2.CV_16SC2)
-        self.outside = None
+        self.support_mask = None
         if rectifier.support is not None and np.any(rectifier.support == 0):
-            self.outside = rectifier.support == 0
+            mask = cv2.compare(rectifier.support, 0, cv2.CMP_GT)
+            self.support_mask = cv2.merge((mask, mask, mask, mask))
 
     def apply(self, pixels: NDArray[np.uint8]) -> NDArray[np.uint8]:
         if self.maps is None:
             return pixels
         rectified = cv2.remap(pixels, *self.maps, cv2.INTER_LINEAR, borderMode=cv2.BORDER_CONSTANT)
-        if self.outside is not None:
-            rectified[self.outside] = 0
+        if self.support_mask is not None:
+            cv2.bitwise_and(rectified, self.support_mask, dst=rectified)
         return rectified
 
 
@@ -348,7 +349,7 @@ def compare(reference: Path, out: Path, renderer: RenderAndSubmit) -> dict:
 
 
 @contextmanager
-def sealed_evidence(output: Path):
+def sealed_evidence(output: Path, *, failure_scope: str = "Pi 4 paced synthetic XYZ replay only"):
     """Keep diagnostics and any completed payloads if device or verification work fails."""
     with staged_directory(output) as out:
         try:
@@ -356,7 +357,7 @@ def sealed_evidence(output: Path):
         except Exception as error:
             (out / "failure.log").write_text(traceback.format_exc(), encoding="utf-8")
             write_json(out / "metrics.json", {
-                "status": "FAIL", "scope": "Pi 4 paced synthetic XYZ replay only",
+                "status": "FAIL", "scope": failure_scope,
                 "git": profile_git_state(), "error": str(error),
             })
         (out / "SHA256SUMS").write_text(day3.evidence_manifest(out), encoding="utf-8")

@@ -198,15 +198,20 @@ def observe_decode(stream, log, frames, clocks) -> None:
 
 
 def receive(args) -> dict:
-    with c05.sealed_evidence(args.output) as out, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
+    expected = getattr(args, "expected_frames", c05.COUNT)
+    startup_timeout = getattr(args, "startup_timeout", START_TIMEOUT_S)
+    preview_port = getattr(args, "preview_port", None)
+    scope = getattr(args, "label", "C06 synthetic XYZ")
+    with c05.sealed_evidence(args.output, failure_scope=scope) as out, socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as udp:
         udp.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, SOCKET_BUFFER)
         udp.bind((args.bind_ip, args.port))
-        udp.settimeout(START_TIMEOUT_S)
+        udp.settimeout(startup_timeout)
         config = environment() | {
-            "bind_ip": args.bind_ip, "source_ip": args.source_ip, "port": args.port,
+            "scope": scope, "bind_ip": args.bind_ip, "source_ip": args.source_ip, "port": args.port,
             "requested_socket_buffer_bytes": SOCKET_BUFFER,
             "effective_socket_buffer_bytes": udp.getsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF),
-            "startup_timeout_s": START_TIMEOUT_S, "eof_idle_s": EOF_IDLE_S,
+            "startup_timeout_s": startup_timeout, "eof_idle_s": EOF_IDLE_S,
+            "expected_frames": expected, "loopback_preview_port": preview_port,
             "clock": "Laptop perf_counter_ns at recvfrom return and at showinfo stderr line read",
             "receiver_command": receiver_command(),
         }
@@ -214,11 +219,14 @@ def receive(args) -> dict:
         packets, frames, clocks = [], [], []
         foreign_packets = 0
         bytes_received = 0
+        preview_send_errors = 0
         finish_reason = "no_source_packets"
         with ((out / "received.ts").open("xb") as captured,
               (out / "receiver-ffmpeg.log").open("x", encoding="utf-8") as log,
+              socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as preview,
               subprocess.Popen(receiver_command(), stdin=subprocess.PIPE, stderr=subprocess.PIPE,
                                stdout=subprocess.DEVNULL, bufsize=0) as ffmpeg):
+            preview.setblocking(False)
             reader = Thread(target=observe_decode, args=(ffmpeg.stderr, log, frames, clocks), daemon=True)
             reader.start()
             print(f"READY {args.bind_ip}:{args.port}", flush=True)
@@ -237,6 +245,11 @@ def receive(args) -> dict:
                     finish_reason = "source_idle_after_last_datagram"
                     packets.append((len(packets), observed, bytes_received, len(data)))
                     bytes_received += captured.write(data)
+                    if preview_port is not None:
+                        try:
+                            preview.sendto(data, ("127.0.0.1", preview_port))
+                        except OSError:
+                            preview_send_errors += 1
                     if write_error is None:
                         pending = memoryview(data)
                         try:
@@ -256,10 +269,14 @@ def receive(args) -> dict:
         write_rows(out / "receiver-frames.csv", fields, frames)
         write_rows(out / "received-datagrams.csv", ("datagram_index", "receive_ns", "byte_offset", "bytes"), packets)
         write_json(out / "metrics.json", {
-            "status": "PASS" if len(frames) == c05.COUNT and ffmpeg.returncode == 0 and not write_error else "FAIL",
+            "status": "PASS" if len(frames) == expected and ffmpeg.returncode == 0 and not write_error else "FAIL",
+            "scope": scope,
             "decoded_observed": len(frames), "time_base": clocks, "decoder_exitcode": ffmpeg.returncode,
             "decoder_pipe_error": write_error, "received_datagrams": len(packets), "bytes_received": bytes_received,
             "foreign_datagrams": foreign_packets, "finish_reason": finish_reason,
+            "loopback_preview_send_errors": preview_send_errors,
+            "observed_decode_cadence": intervals([row[2] for row in frames], gap_ns=50_000_000),
+            "observed_steady_decode_cadence": intervals([row[2] for row in frames[15:-15]], gap_ns=50_000_000),
             "first_datagram_to_first_decode_ms": (frames[0][2] - packets[0][1]) / 1e6 if frames and packets else None,
             "last_datagram_to_last_decode_ms": (frames[-1][2] - packets[-1][1]) / 1e6 if frames and packets else None,
         })

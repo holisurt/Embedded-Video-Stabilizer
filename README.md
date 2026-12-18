@@ -6,6 +6,12 @@ The assignment handoff calls for a Raspberry Pi 4 or 5, camera, IMU, OpenGL ES w
 
 The three-layer design acquires camera frames and gyro samples, aligns their timestamps and smooths the orientation trajectory, then warps frames and encodes the stabilized video. OpenCV is the offline reference. The Pi target uses EGL/OpenGL ES and a verified path from processed frames to the hardware encoder.
 
+## Project 16 final demo
+
+The experimental live XYZ demo runs on a Pi 4 with real camera and IMU input, V3D warping and hardware H.264 over Ethernet. The primary live layout is STABILIZED. The recorded final motion trial delivered all 416 sent frames from a 420-frame camera acquisition. The earlier cadence trial delivered 420/420 at 30.11 fps at the laptop. C02 remains FAIL.
+
+[Download the course ZIP and Pi source archive](https://github.com/holisurt/Embedded-Video-Stabilizer/releases/tag/project16-demo-20261218) · [Three-terminal runbook](docs/EXPERIMENTAL_XYZ.md) · [Vietnamese results](reports/PROJECT16_RESULTS.vi.md) · [Evidence and checksums](reports/evidence/project16-demo/README.md)
+
 ## Day 1 offline reference
 
 The host reference loads synchronized gyro and frame metadata, integrates native-rate orientation, smooths it with bounded lookahead and warps the decoded frames with OpenCV. The deterministic demo verifies stationary, shake and deliberate-motion scenarios. It uses software MPEG-4 Part 2 in MP4 containers. [Day 1 evidence](reports/handoff/D1-CORE-003.md)

@@ -172,7 +172,8 @@ class LiveRollSink:
         start = boottime_ns()
         warp_clock = perf_counter_ns()
         try:
-            output, timing = self.gpu.process(frame.pixels, request, frame_id=frame.frame_id)
+            pixels = frame.pixels if frame.warp_pixels is None else frame.warp_pixels
+            output, timing = self.gpu.process(pixels, request, frame_id=frame.frame_id)
             if timing.frame_id != frame.frame_id:
                 raise RuntimeError("Native warp returned a mismatched source ID")
         except (RuntimeError, ValueError, OSError) as error:
@@ -302,7 +303,8 @@ def verify_camera(configuration: dict, frame: CameraFrame, signature: dict) -> N
 
 def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | None, signature: dict,
                  check_health: Callable[[], None], decision_writer,
-                 dispatch: Callable[[ImuObservation, int], None] | None = None, *, optical_tail: bool = False) -> None:
+                 dispatch: Callable[[ImuObservation, int], None] | None = None, *, optical_tail: bool = False,
+                 prepare_frame: Callable[[CameraFrame], RollFrame] | None = None) -> None:
     """Drive both source queues from the EGL owner. Producers never wait on GPU calls."""
     deadline = monotonic()+3
     while True:
@@ -326,7 +328,9 @@ def drive_camera(camera: CameraSource, imu: Mpu6050Source, stream: RollStream | 
         if stream is None:
             record_unprocessed(decision_writer, frame.frame_id, "bypassed", "preflight_metadata_only", "probe")
         else:
-            stream.push_frame(RollFrame(frame.frame_id, frame.sensor_timestamp_ns, frame.host_observation_ns, frame.pixels))
+            source = (prepare_frame(frame) if prepare_frame is not None else
+                      RollFrame(frame.frame_id, frame.sensor_timestamp_ns, frame.host_observation_ns, frame.pixels))
+            stream.push_frame(source)
     if stream is not None:
         deadline = monotonic()+.25
         while (stream.waiting or optical_tail) and monotonic() < deadline:

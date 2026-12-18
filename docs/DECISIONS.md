@@ -91,3 +91,7 @@ encoder tee records the sender reference while the receiver records the
 network bytes and observes decoder output. Verify content and PTS in
 display order. Keep the Pi admission-to-pipe and laptop decode observations
 in their local clock domains. [C06 protocol](DAY3C_C06.md)
+
+### ADR-33 Opt-in experimental live XYZ transport
+
+Use a separate live sender bound to the operator-approved experimental profile, exact accepted C01 signature, and the recorded C02 FAIL status. Share the existing streaming timestamp association, gap segmentation and bounded smoothing with roll. Keep bias and live vectors in native IMU coordinates until applying the supplied R_CI, then rectify and warp with V3D. A matched source ID is encoded in each panel. Existing measured C02 acceptance continues to require independent validation. [Experimental runtime and observation boundaries](EXPERIMENTAL_XYZ.md)

@@ -163,3 +163,11 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## D3C-C06 · Synthetic XYZ LAN replay
 
 - **PI SYNTHETIC REPLAY PASS.** Both the direct STABILIZED 960×540 clip and the synchronized two-panel 540p30 run delivered 150/150 frames over MPEG-TS/UDP with exact sender/receiver bytes, decode hashes and PTS. Receiver steady cadence was 30.297 and 30.282 fps. Preserved three paired runs that failed cadence and qualified the original RAW source panel with the same C05 stabilized geometry. C02 calibration remains FAIL and physical presentation was outside the test. The legacy roll-only UDP loopback passed 600/600. [C06 handoff](reports/handoff/D3C-C06.md)
+
+## Experimental live XYZ · 2026-12-18 (ICT)
+
+- **Deployment PASS.** The opt-in Pi 4 sender used the approved experimental profile and verified C01 geometry, V3D and the bcm2835 H.264 hardware encoder. The final paired Ethernet trial decoded all 414 frames sent, with exact TS parity and matching RAW/STABILIZED IDs. Paired qualification **FAIL** at 29.546 observed steady fps and six unsupported poses on 420 captured frames. The direct trial decoded 420/420 at 30.115 fps and failed the live IMU gap check. C02 remains FAIL. [Live results and operating commands](reports/handoff/D3C-EXPERIMENTAL-XYZ-LIVE.md)
+
+## Project 16 final submission · 2026-12-18 (ICT)
+
+- Media and transport audit **PASS**. The final movement trial captured 420 frames and sent and decoded 416. The sealed sender log marks four unsupported poses at IMU discontinuities. The original LAN TS matches the sender tap, and its playback MP4 reproduces every decoded frame. The offline comparison contains 840 frames from the same real Estimate A used to fit the experimental profile. C02 remains FAIL. [Runbook](docs/EXPERIMENTAL_XYZ.md) · [Course results](reports/PROJECT16_RESULTS.vi.md) · [Downloads and provenance](reports/evidence/project16-demo/README.md)

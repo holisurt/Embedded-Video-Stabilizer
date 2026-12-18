@@ -1,0 +1,304 @@
+{
+  "live_motion": {
+    "sender_bundle": "outputs/experimental-xyz-20261218T115824Z-sender",
+    "receiver_bundle": "outputs/experimental-xyz-20261218T115753Z-receiver",
+    "sender_manifest_sha256": "f3a648c5fa694d6179e486587c1bd4fae7fa0d0fe6966abe200af4bb0cde911b",
+    "receiver_manifest_sha256": "5eda1f28ef354391a288688ef68c2053b3c6ae8caf3b7127ece39b46a5f9dd5c",
+    "sender": {
+      "label": "EXPERIMENTAL XYZ",
+      "C02": "FAIL",
+      "layout": "stabilized",
+      "failure": null,
+      "renderer": "V3D 4.2.14.0",
+      "graphics": "EGL 1.5 / OpenGL ES 3.1 Mesa 26.2.8-1~bpo13+0~rpt1 / client readback / disjoint timer query exposed",
+      "hardware_encoder": {
+        "codec": "h264_v4l2m2m",
+        "confirmed_bcm2835_video11": true,
+        "progress": {
+          "clock": "CLOCK_BOOTTIME at FFmpeg progress observation",
+          "samples": 28,
+          "sampling_period_s": 0.5,
+          "steady_encoded_fps_estimate": 29.986891458760518,
+          "steady_sample_span_s": 13.005682851,
+          "first_submission_ns": 147407501502,
+          "last_progress_observation_ns": 161118475235,
+          "final_reported_frame_count": 416
+        }
+      },
+      "expected_frames": 420,
+      "captured": 420,
+      "submitted": 416,
+      "camera_cadence": {
+        "count": 420,
+        "fps_or_hz": 30.0056688514231,
+        "interval_std_ms": 0.009996474677788927,
+        "max_interval_ms": 33.381,
+        "non_monotonic": 0,
+        "gaps_over_limit": 0,
+        "intervals": {
+          "median_ms": 33.327,
+          "p95_ms": 33.3431,
+          "p99_ms": 33.352
+        }
+      },
+      "camera_sequence_missing": 0,
+      "camera_queue": {
+        "capacity": 24,
+        "peak": 1,
+        "drops": 0
+      },
+      "imu_active_timing": {
+        "count": 2790,
+        "fps_or_hz": 199.55790738285205,
+        "interval_std_ms": 0.9533828307599687,
+        "max_interval_ms": 10.79474,
+        "non_monotonic": 0,
+        "gaps_over_limit": 8,
+        "intervals": {
+          "median_ms": 5.082852,
+          "p95_ms": 6.416824,
+          "p99_ms": 8.450326119999994
+        }
+      },
+      "imu_queue": {
+        "drops": 0,
+        "peak": 507,
+        "capacity": 1024,
+        "native_fifo_peak": 37,
+        "native_fifo_overflow": 0
+      },
+      "pose": {
+        "frames_received": 420,
+        "frame_outcomes": {
+          "stabilized": 416,
+          "bypassed": 0,
+          "invalid": 4,
+          "dropped": 0
+        },
+        "outcome_reasons": {
+          "imu_discontinuity": 4
+        },
+        "source_frame_id_holes": 0,
+        "imu_received": 3385,
+        "imu_intervals_at_or_above_10ms": 8,
+        "imu_source_id_range": [
+          400,
+          3784
+        ],
+        "imu_missing_source_ids": 0,
+        "imu_invalid_observations": 0,
+        "imu_segments": 9,
+        "peak_retained_frames": 16,
+        "peak_waiting_for_imu_frames": 2,
+        "peak_smoothing_frames": 16,
+        "peak_retained_imu_poses": 192,
+        "frame_capacity": 24,
+        "imu_pose_capacity": 192
+      },
+      "gpu_queue": {
+        "capacity": 33,
+        "peak": 17,
+        "overflow": false,
+        "max_wait_ms": 602.960353
+      },
+      "decision_outcomes": {
+        "stabilized": 416,
+        "invalid": 4,
+        "dropped": 0
+      },
+      "steady_encoder_pipe_cadence": {
+        "count": 386,
+        "fps_or_hz": 29.72216998645203,
+        "interval_std_ms": 17.32896733201955,
+        "max_interval_ms": 218.809339,
+        "non_monotonic": 0,
+        "gaps_over_limit": 20,
+        "intervals": {
+          "median_ms": 31.610473,
+          "p95_ms": 50.13599399999999,
+          "p99_ms": 139.3818405999998
+        }
+      },
+      "lookahead_frames": 15,
+      "lookahead_ms_nominal": 500.0,
+      "measured_sensor_time_lookahead": {
+        "median_ms": 499.903,
+        "p95_ms": 499.921,
+        "p99_ms": 499.929
+      },
+      "latency_boundary": "Pi CLOCK_BOOTTIME at libcamera SensorTimestamp to completed encoder input pipe write",
+      "sensor_to_encoder_pipe": {
+        "median_ms": 576.5531785,
+        "p95_ms": 747.38892175,
+        "p99_ms": 774.3708277999999
+      },
+      "sensor_to_gpu_done": {
+        "median_ms": 567.301546,
+        "p95_ms": 740.1906955,
+        "p99_ms": 766.0995359999998
+      },
+      "compose": {
+        "median_ms": 1.9497845,
+        "p95_ms": 3.277863,
+        "p99_ms": 5.851830800000014
+      },
+      "i420": {
+        "median_ms": 1.5630795,
+        "p95_ms": 3.27974725,
+        "p99_ms": 5.4204537
+      },
+      "encoder_pipe_write": {
+        "median_ms": 2.0901745,
+        "p95_ms": 5.953211,
+        "p99_ms": 7.783775550000004
+      },
+      "encoder_drain_ms": 163.884479,
+      "source_rectification": {
+        "median_ms": 13.532555,
+        "p95_ms": 25.20496975,
+        "p99_ms": 28.01897035
+      },
+      "verified_full_support_shortcuts": 344,
+      "performance": {
+        "wall_s": 33.597607751,
+        "mean_cpu_pct_one_core": 93.51161616280518,
+        "peak_python_rss_kib": 350068,
+        "peak_reaped_child_rss_kib": 350068,
+        "pi_start": {
+          "temperature": "temp=40.4'C",
+          "throttled": "throttled=0x0"
+        },
+        "pi_end": {
+          "temperature": "temp=42.8'C",
+          "throttled": "throttled=0x0"
+        }
+      },
+      "health": {
+        "initial_flags": 0,
+        "final_flags": 0,
+        "new_flags": 0,
+        "sampled_peak_c": 44.8,
+        "samples": 35,
+        "error": null
+      },
+      "status": "FAIL"
+    },
+    "receiver": {
+      "status": "FAIL",
+      "scope": "EXPERIMENTAL XYZ",
+      "decoded_observed": 416,
+      "time_base": [
+        "1/90000"
+      ],
+      "decoder_exitcode": 0,
+      "decoder_pipe_error": null,
+      "received_datagrams": 5671,
+      "bytes_received": 7219012,
+      "foreign_datagrams": 0,
+      "finish_reason": "source_idle_after_last_datagram",
+      "loopback_preview_send_errors": 0,
+      "observed_decode_cadence": {
+        "count": 416,
+        "fps_or_hz": 27.866691960938407,
+        "interval_std_ms": 74.07130806863377,
+        "max_interval_ms": 1499.454554,
+        "non_monotonic": 0,
+        "gaps_over_limit": 23,
+        "intervals": {
+          "median_ms": 30.596967,
+          "p95_ms": 51.290404499999994,
+          "p99_ms": 144.20092436000013
+        }
+      },
+      "observed_steady_decode_cadence": {
+        "count": 386,
+        "fps_or_hz": 29.81401499302999,
+        "interval_std_ms": 17.588940979187182,
+        "max_interval_ms": 218.471347,
+        "non_monotonic": 0,
+        "gaps_over_limit": 22,
+        "intervals": {
+          "median_ms": 31.563132,
+          "p95_ms": 51.381606999999995,
+          "p99_ms": 137.4539911599997
+        }
+      },
+      "first_datagram_to_first_decode_ms": 168.083766,
+      "last_datagram_to_last_decode_ms": 1507.665414
+    },
+    "invalid_source_frames": {
+      "196": "imu_discontinuity",
+      "210": "imu_discontinuity",
+      "347": "imu_discontinuity",
+      "372": "imu_discontinuity"
+    },
+    "transport": {
+      "label": "EXPERIMENTAL XYZ",
+      "C02": "FAIL",
+      "scope": "live camera and live native IMU",
+      "layout": "stabilized",
+      "same_sender_receiver_ts_bytes": true,
+      "stream": {
+        "codec_name": "h264",
+        "width": 960,
+        "height": 540,
+        "avg_frame_rate": "30/1",
+        "time_base": "1/90000"
+      },
+      "expected": 420,
+      "saved_decoded": 416,
+      "live_decoded": 416,
+      "panel_ids_match_sender_ledger": true,
+      "missing_source_frame_ids": [
+        196,
+        210,
+        347,
+        372
+      ],
+      "contiguous_pts": true,
+      "complete": false,
+      "receiver_fps": 29.81401499302999,
+      "sender_fps": 29.72216998645203,
+      "receiver_first_udp_to_first_decode_ms": 168.083766,
+      "receiver_last_udp_to_last_decode_ms": 1507.665414,
+      "cross_host_screen_latency_ms": null,
+      "packet_count": 38399,
+      "per_pid_packet_count": {
+        "0x0000": 139,
+        "0x0011": 28,
+        "0x0100": 38093,
+        "0x1000": 139
+      },
+      "transport_error_indicators": 0,
+      "continuity_counter_errors": 0,
+      "decoder_errors": 0
+    }
+  },
+  "earlier_live_stabilized": {
+    "sender_bundle": "direct-bounded-sender",
+    "receiver_bundle": "direct-bounded-receiver",
+    "camera_frames": 420,
+    "sender_frames": 420,
+    "receiver_frames": 420,
+    "laptop_steady_decode_fps": 30.114565882675432,
+    "camera_sensor_to_completed_encoder_pipe_p95_ms": 577.7833293
+  },
+  "media": {
+    "C02-XYZ-RAW-vs-STABILIZED-experimental.mp4": {
+      "bytes": 13889576,
+      "sha256": "af8fe73791c79cad315c8d4b4922bc6ea08bb4994603c15378f66993268e272f"
+    },
+    "C02-XYZ-live-STABILIZED.mp4": {
+      "bytes": 6963378,
+      "sha256": "c772812cb1ca637791ac0000bfb0aba870f995a77a02784c29fbc6c960988bbd"
+    },
+    "received.ts": {
+      "bytes": 7219012,
+      "sha256": "1dc9831eb75d5cf20a1be8aa78658fb6c8e85013a9f4ca044de5c888837ac842"
+    }
+  },
+  "live_remux": {
+    "method": "FFmpeg -c copy",
+    "matching_decoded_sha256_frames": 416
+  }
+}

@@ -29,7 +29,7 @@ class Calibration:
     R_ci: NDArray[np.float64]
     bias: GyroBias
     imu_to_camera_offset_ns: int
-    status: Literal["synthetic", "measured"]
+    status: Literal["synthetic", "measured", "experimental"]
     provenance: CalibrationProvenance
     rolling_shutter_readout_ns: int | None
 
