@@ -27,7 +27,7 @@ export PKG_CONFIG_PATH="$sdk/usr/lib/$(gcc -print-multiarch)/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$sdk"
 ```
 
-The Pi deployment uses `/home/pi/project16-xyz-cpp`. To build from that directory, use the following commands. For a fresh deploy, copy `native/` and `configs/xyz-demo.json` under `source/` and copy the verified C01 validation directory to `c01/`. The local SDK was prepared with `scripts/prepare_xyz_sdk.sh pi` from the worktree, by running the script on the Pi with `$PWD/sdk` as the destination. This script uses existing package indexes and extracts development files beside the build. The Pi runtime libraries already come from its distro.
+The Pi deployment uses `/home/pi/project16-xyz-cpp`. To build from that directory, use the following commands. For a fresh deploy, copy `native/` and `configs/xyz-demo.json` under `source/` and copy the verified C01 validation directory to `c01/`. The local SDK was prepared with `scripts/prepare_xyz_sdk.sh pi` from the worktree, by running the script on the Pi with `$PWD/sdk` as the destination. This script uses existing package indexes and extracts development files beside the build. The Pi runtime libraries already come from its distro. On the paired-fix deploy, run the build from `/home/pi/project16-xyz-cpp-paired` and set `sdk=/home/pi/project16-xyz-cpp/sdk/root` to reuse the verified SDK.
 
 ```bash
 ssh -o StrictHostKeyChecking=yes pi@10.42.0.2
@@ -94,16 +94,18 @@ ffplay -hide_banner -loglevel warning -flags low_delay -probesize 32768 \
   -analyzeduration 100000 -sync ext 'udp://127.0.0.1:5611?fifo_size=4096&overrun_nonfatal=1'
 ```
 
-Start the Pi sender once the receiver is ready. Hold the rig stationary during `BIAS_STATIONARY`. Start moving the rig after `CAMERA_STARTED` for an interactive demo.
+Start the Pi sender from the paired-fix deployment once the receiver is ready. Hold the rig stationary during `BIAS_STATIONARY`. Start moving the rig after `CAMERA_STARTED`. The RAW and STABILIZED views carry the same source ID and use the same C01 rectification and center crop.
 
 ```bash
 ssh -tt -o StrictHostKeyChecking=yes pi@10.42.0.2
-cd "$HOME/project16-xyz-cpp"
+cd "$HOME/project16-xyz-cpp-paired"
 run=$(mktemp -d "$PWD/live.XXXXXX")
 EGL_PLATFORM=surfaceless dist/bin/xyz_stabilizer send \
-  --profile source/configs/xyz-demo.json --c01 c01 --seconds 30 \
+  --profile source/configs/xyz-demo.json --c01 c01 --seconds 30 --layout paired \
   --source-ip 10.42.0.2 --destination-ip 10.42.0.1 --port 5610 --output "$run/sender"
 ```
+
+Set `--layout stabilized` for a single 960×540 panel. To return to the previous C++ deploy, use `cd "$HOME/project16-xyz-cpp"` and `--layout stabilized` with a fresh output directory. Run one sender at a time so that it can acquire the camera and IMU.
 
 Afterward, `ffprobe -v error -count_frames -select_streams v:0 -show_streams "$run/receiver/received.ts"` reports decoded frames on the laptop. The Pi's local `sent.ts` permits a byte comparison with the receiver TS. `encoder-progress.txt` gives aggregate FFmpeg progress and `encoder.log` identifies the device and driver. `datagrams.csv` records laptop CLOCK_BOOTTIME observations. Pi sensor timestamps use Pi CLOCK_BOOTTIME. Display latency needs its own measurement.
 
@@ -131,8 +133,8 @@ ssh -tt -o StrictHostKeyChecking=yes pi@10.42.0.2 \
 - Subtract the stationary bias in native IMU coordinates. Multiply the column vector by the release's R_CI to enter camera coordinates. Camera +X points right, +Y down and +Z forward. Map IMU ready time to the camera clock with +18 ms. Integrate the negative trapezoidal body rate by left-multiplying the Hamilton wxyz world-to-camera quaternion.
 - Reset pose to identity at the start of a supported IMU segment. A 10 ms interval, missing IMU ID or invalid/saturated sample breaks support. Interpolate within one segment. An exact sample needs a supported neighbor. Drain the previous segment with a clipped window and omit frames without a pose from stabilization and encoding.
 - Align window quaternions to the measured hemisphere. Average and normalize across ±15 associated camera frames with clipped edges. With strength 1, the result is the normalized mean orientation. Compute the forward homography as `crop × K × R_smooth × transpose(R_measured) × inverse(K)` on the rectified raster. CPU and GLES sample using the inverse and validate source support.
-- The render FIFO holds up to 33 decisions. Replay throttles the producer when it fills. Live reports overflow as a failure. Camera ingress holds 24 frames, and the native IMU acquisition FIFO holds 1024 samples. Each thread that owns EGL performs its own context setup and cleanup.
+- The render FIFO holds up to 33 decisions. Replay throttles the producer when it fills. Live reports overflow along with source frame ID, phase and queue depth. `frames.csv` includes `render_queue_depth` immediately before each dequeue. Camera ingress holds 24 frames, and the native IMU acquisition FIFO holds 1024 samples. Each thread that owns EGL performs its own context setup and cleanup.
 - `arrival_ns` and `latest_arrival_ns` mark arrival of a retained frame and its last contributing future frame. Per-frame hold is their difference. Per-frame outside-lookahead latency is `submitted_ns - latest_arrival_ns`. Both terms use the current process clock. Original input `sensor_ns` and `observed_ns` belong to the saved capture during replay, and the replay runner uses those clocks only to schedule events and report the original lookahead span.
 - The summary uses contiguous output cadence and stream frames with an approximately full future window. The host replay decoder is part of the measured run. Unpaced replay fills bounded queues and has no physical 500 ms wall-clock wait. Real-time replay paces admissions from recorded callback and IMU availability times. Frame-level pipe completion is separate from FFmpeg encoding and receiver datagrams. RSS is the kernel's process peak. FFmpeg child peak is reported separately.
 
-[Results and evidence](../reports/handoff/XYZ-CPP-RUNTIME.md)
+[Runtime results](../reports/handoff/XYZ-CPP-RUNTIME.md) · [Paired live performance and regression tests](../reports/handoff/XYZ-CPP-PAIRED.md)

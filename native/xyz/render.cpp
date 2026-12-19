@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "raw_crop.hpp"
 #include "warp.h"
 
 #ifdef XYZ_WITH_CAMERA
@@ -196,7 +197,8 @@ void RenderLane::push(Decision decision) {
     if (failure_)
         std::rethrow_exception(failure_);
     if (queue_.size() >= render_capacity)
-        throw std::runtime_error("Live render queue overflow");
+        throw std::runtime_error("Live render queue overflow at frame " + std::to_string(decision.frame.id) +
+                                 " (depth " + std::to_string(queue_.size()) + ", phase " + decision.phase + ")");
     queue_.push_back(std::move(decision));
     stats_.peak = std::max(stats_.peak, queue_.size());
     changed_.notify_all();
@@ -220,7 +222,7 @@ void RenderLane::run() {
     ledger << "frame_id,sensor_ns,observed_ns,status,reason,phase,output_index,lookahead_sensor_ns,"
               "lookahead_observed_ns,arrival_ns,latest_arrival_ns,associated_ns,ready_ns,render_start_ns,"
               "submitted_ns,input_queue_ns,pose_ns,rectify_ns,warp_ns,upload_ns,draw_ns,readback_ns,compose_ns,"
-              "i420_ns,pipe_ns,valid_pixels,qw,qx,qy,qz,sw,sx,sy,sz,h00,h01,h02,h10,h11,h12,h20,h21,h22\n";
+              "i420_ns,pipe_ns,valid_pixels,qw,qx,qy,qz,sw,sx,sy,sz,h00,h01,h02,h10,h11,h12,h20,h21,h22,render_queue_depth\n";
     ledger << std::setprecision(17);
     std::ofstream pixels, valid;
     if (config_.dump) {
@@ -230,6 +232,9 @@ void RenderLane::run() {
     const auto file = config_.output / (config_.udp.empty() ? "stabilized.mp4" : "sent.ts");
     Pipe encoder(encoder_command(output_width, config_.hardware, file, config_.udp),
                  Pipe::Direction::write, config_.output/"encoder.log", config_.output/"encoder-progress.txt");
+    std::optional<RawCrop> raw_crop;
+    if (config_.paired)
+        raw_crop.emplace(config_.zoom);
     {
         std::lock_guard lock(mutex_);
         stats_.renderer = warper.renderer();
@@ -239,6 +244,7 @@ void RenderLane::run() {
     cv::Mat canvas(height, output_width, CV_8UC4), output, mask, i420;
     for (;;) {
         Decision decision;
+        std::size_t queue_depth = 0;
         {
             std::unique_lock lock(mutex_);
             changed_.wait(lock, [this] { return !queue_.empty() || closing_ || cancelled_; });
@@ -246,6 +252,7 @@ void RenderLane::run() {
                 return;
             if (queue_.empty())
                 break;
+            queue_depth = queue_.size();
             decision = std::move(queue_.front());
             queue_.pop_front();
             changed_.notify_all();
@@ -269,7 +276,7 @@ void RenderLane::run() {
             const Ns compose_start = now_ns();
             if (config_.paired) {
                 auto raw = canvas(cv::Rect(0, 0, width, height));
-                cv::warpPerspective(frame.rectified, raw, center_zoom(config_.zoom).inv(), size, warp_flags);
+                raw_crop->apply(frame.rectified, raw);
                 stamp(raw, "RAW / SAME CROP", frame.id);
             }
             auto stabilized = canvas(cv::Rect(output_width-width, 0, width, height));
@@ -308,7 +315,7 @@ void RenderLane::run() {
         } else {
             ledger << std::string(17, ',');
         }
-        ledger << '\n';
+        ledger << ',' << queue_depth << '\n';
     }
     ledger.close();
     if (config_.dump) {

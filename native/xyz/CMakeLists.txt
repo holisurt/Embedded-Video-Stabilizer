@@ -25,7 +25,7 @@ add_library(xyz_pose STATIC pose.cpp)
 target_compile_features(xyz_pose PUBLIC cxx_std_17)
 target_link_libraries(xyz_pose PUBLIC xyz_opencv)
 
-add_executable(xyz_stabilizer main.cpp io.cpp render.cpp)
+add_executable(xyz_stabilizer main.cpp io.cpp render.cpp raw_crop.cpp)
 target_link_libraries(xyz_stabilizer PRIVATE xyz_pose evs_gpu Threads::Threads PkgConfig::XYZ_JSON PkgConfig::XYZ_CRYPTO)
 if(XYZ_OPENCV_SDK)
     target_include_directories(xyz_stabilizer SYSTEM PRIVATE
@@ -49,6 +49,9 @@ if(BUILD_TESTING)
     add_executable(xyz_pose_test test_pose.cpp)
     target_link_libraries(xyz_pose_test PRIVATE xyz_pose)
     add_test(NAME xyz_pose_contract COMMAND xyz_pose_test)
+    add_executable(xyz_raw_crop_test test_raw_crop.cpp raw_crop.cpp)
+    target_link_libraries(xyz_raw_crop_test PRIVATE xyz_pose)
+    add_test(NAME xyz_raw_crop_contract COMMAND xyz_raw_crop_test)
 endif()
 
 install(TARGETS xyz_stabilizer RUNTIME DESTINATION bin)

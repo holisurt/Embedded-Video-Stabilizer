@@ -71,3 +71,7 @@ A fresh Pi 4 deployment ran the real IMX219 and MPU6050 together, using the C01 
 ## Standalone C++ XYZ stationary Ethernet test
 
 The Pi 4 Model B Rev 1.5 operated its native libcamera IMX219 and MPU6050 worker concurrently at 960×540/30 FPS with the sealed C01 camera signature. The portable C++ runtime used V3D 4.2.14.0 for the warp and FFmpeg H.264 V4L2 M2M on bcm2835-codec `/dev/video11`. In the 30-second stationary trial, 900 camera frames reached the laptop, the two TS captures matched byte-for-byte, and decoded source IDs matched all 900 ledger rows. There were zero camera sequence drops, zero pose-invalid frames and zero active IMU intervals of 10 ms or more. Throttle flags remained `0x0`. This test covers stationary hardware operation. [Native runtime handoff](../reports/handoff/XYZ-CPP-RUNTIME.md)
+
+## Standalone C++ XYZ paired live
+
+The revised paired compositor passed a stationary 30-second Pi 4 Ethernet run at 1920×540/30 FPS with V3D 4.2.14.0, libyuv and hardware H.264 on `/dev/video11`. The receiver decoded 900/900 frames with both source IDs intact and an exact sender/receiver TS match. Fifteen active IMU intervals reached 10 ms. Every camera frame still had pose support, and the FIFO returned to steady depth after clipped-window bursts. The matched stabilized regression decoded all 900 at 960×540/30 FPS. Physical moving-rig presentation is UNVERIFIED. [Paired measurements](../reports/handoff/XYZ-CPP-PAIRED.md)

@@ -177,3 +177,8 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - Implemented the standalone C++ replay, live sender and UDP receiver beside the release runtime. Bound the port to the verified V2 launcher and sealed C01 intrinsics.
 - PASS for native builds on laptop and Pi 4, synthetic and sealed real-capture parity, same-crop comparison video, sealed Ethernet receiver loopback, and 30-second stationary native Pi capture through V3D and hardware H.264. Compared paced and unpaced workloads with the released hybrid components. Physical display latency and moving-rig live validation remain UNVERIFIED.
 - [Runtime guide](docs/XYZ_CPP_RUNTIME.md) · [Benchmark and handoff](reports/handoff/XYZ-CPP-RUNTIME.md)
+
+## XYZ-CPP-PAIRED
+
+- Reproduced steady-state paired FIFO overflow at 354/900 acquisitions on Pi. Replaced per-frame RAW perspective warp with bit-exact fixed-crop sampling and measured queue recovery at unchanged capacity.
+- PASS for paired and stabilized stationary 30-second live trials. Both received all 900 H.264 frames with exact Ethernet TS bytes and source IDs. Host and Pi CTests passed 6/6. Both panels matched IDs on sealed motion replay. The moving-rig live presentation remains UNVERIFIED. [Measurements and handoff](reports/handoff/XYZ-CPP-PAIRED.md)
