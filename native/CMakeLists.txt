@@ -71,3 +71,8 @@ if(EVS_SANITIZE)
         endif()
     endforeach()
 endif()
+
+option(EVS_BUILD_XYZ "Build the standalone XYZ C++ runtime" OFF)
+if(EVS_BUILD_XYZ)
+    add_subdirectory(xyz)
+endif()

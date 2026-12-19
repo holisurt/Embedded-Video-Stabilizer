@@ -171,3 +171,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## Project 16 final submission · 2026-12-18 (ICT)
 
 - Media and transport audit **PASS**. The final movement trial captured 420 frames and sent and decoded 416. The sealed sender log marks four unsupported poses at IMU discontinuities. The original LAN TS matches the sender tap, and its playback MP4 reproduces every decoded frame. The offline comparison contains 840 frames from the same real Estimate A used to fit the experimental profile. C02 remains FAIL. [Runbook](docs/EXPERIMENTAL_XYZ.md) · [Course results](reports/PROJECT16_RESULTS.vi.md) · [Downloads and provenance](reports/evidence/project16-demo/README.md)
+
+## XYZ-CPP-RUNTIME
+
+- Implemented the standalone C++ replay, live sender and UDP receiver beside the release runtime. Bound the port to the verified V2 launcher and sealed C01 intrinsics.
+- PASS for native builds on laptop and Pi 4, synthetic and sealed real-capture parity, same-crop comparison video, sealed Ethernet receiver loopback, and 30-second stationary native Pi capture through V3D and hardware H.264. Compared paced and unpaced workloads with the released hybrid components. Physical display latency and moving-rig live validation remain UNVERIFIED.
+- [Runtime guide](docs/XYZ_CPP_RUNTIME.md) · [Benchmark and handoff](reports/handoff/XYZ-CPP-RUNTIME.md)

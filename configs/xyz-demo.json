@@ -1,0 +1,34 @@
+{
+  "source_release": "v2-xyz-demo",
+  "launcher_sha256": "2b8048aff8b5524c183a48d4fcb9c48c799aed7a18e61fb93766ae0d54e3858f",
+  "c02_validation": "FAIL",
+  "offset_convention": "t_camera = t_imu + offset",
+  "image_size": [
+    960,
+    540
+  ],
+  "fps": 30,
+  "lookahead": 15,
+  "strength": 1,
+  "c01_manifest_sha256": "08e19081a14d79c163b6ec89228cc6ff90f161ff9b02ed99dda12e799c432c5f",
+  "offset_ns": 18000000,
+  "zoom": 1.24,
+  "R_CI": [
+    [
+      0.9995368830693697,
+      0.02899437657875343,
+      0.009238263407251384
+    ],
+    [
+      -0.004112617870748851,
+      0.42950932973173267,
+      -0.9030530560535451
+    ],
+    [
+      -0.030151380701744467,
+      0.9025968434468445,
+      0.42942965948053874
+    ]
+  ],
+  "capture_manifest_sha256": "29cde15ddfd658757dc3fa5c88babd110d67c39476e6f2410e24e606123cf4ad"
+}

@@ -95,3 +95,7 @@ in their local clock domains. [C06 protocol](DAY3C_C06.md)
 ### ADR-33 Opt-in experimental live XYZ transport
 
 Use a separate live sender bound to the operator-approved experimental profile, exact accepted C01 signature, and the recorded C02 FAIL status. Share the existing streaming timestamp association, gap segmentation and bounded smoothing with roll. Keep bias and live vectors in native IMU coordinates until applying the supplied R_CI, then rectify and warp with V3D. A matched source ID is encoded in each panel. Existing measured C02 acceptance continues to require independent validation. [Experimental runtime and observation boundaries](EXPERIMENTAL_XYZ.md)
+
+### ADR-34 Standalone native XYZ runtime
+
+Use a separate CMake target and runtime with replay, send and receive commands. Keep the V2 profile's source launcher and C01 digest explicit and retain the legacy deploy entry points. Share the existing native MPU6050 and EGL/GLES implementations. Use OpenCV for replay geometry and rectification, native libcamera for live acquisition, and FFmpeg binaries for video I/O. Use independent bounded capture, pose and render queues with camera/IMU clock contracts and frame lineage. Collect matched replay evidence before attributing performance gains to the port. [Runtime and measurement guide](XYZ_CPP_RUNTIME.md)
