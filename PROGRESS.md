@@ -182,3 +182,8 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 - Reproduced steady-state paired FIFO overflow at 354/900 acquisitions on Pi. Replaced per-frame RAW perspective warp with bit-exact fixed-crop sampling and measured queue recovery at unchanged capacity.
 - PASS for paired and stabilized stationary 30-second live trials. Both received all 900 H.264 frames with exact Ethernet TS bytes and source IDs. Host and Pi CTests passed 6/6. Both panels matched IDs on sealed motion replay. The moving-rig live presentation remains UNVERIFIED. [Measurements and handoff](reports/handoff/XYZ-CPP-PAIRED.md)
+
+## XYZ-CPP-PAIRED-JUMP
+
+- Verified five candidate video jumps against 900 consecutive, synchronized panel IDs and constant MPEG-TS PTS. Controlled host replay reproduced a 7.16° warp step from one injected 10 ms interval with both neighboring frame poses valid. Host CTest and single-panel sealed replay regression passed.
+- Actual event attribution, independent sender checksum and Pi smoke are BLOCKED pending access to the original sender bundle. The investigation adds host evidence tools and leaves the runtime/profile at the proven paired-throughput revision. [Investigation and commands](reports/handoff/XYZ-CPP-PAIRED-JUMP.md)
