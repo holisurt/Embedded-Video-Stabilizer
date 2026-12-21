@@ -118,6 +118,18 @@ def read_sender(directory, receiver, out, offset):
     return by_output, by_id, imu
 
 
+def additional_crop(sender: Path | None) -> np.ndarray:
+    settings = sender / "settings.txt" if sender else None
+    if settings and settings.is_file():
+        for line in settings.read_text().splitlines():
+            if line.startswith("paired_crop="):
+                x, y, width, height = map(int, line.split("=", 1)[1].split(","))
+                sx, sy = WIDTH/width, HEIGHT/height
+                return np.array([[sx, 0, sx*(0.5-x)-0.5],
+                                 [0, sy, sy*(0.5-y)-0.5], [0, 0, 1]])
+    return np.eye(3)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
@@ -137,7 +149,7 @@ def main():
     zoom = profile["zoom"]
     crop = np.array([[zoom, 0, (1-zoom)*(WIDTH-1)/2],
                      [0, zoom, (1-zoom)*(HEIGHT-1)/2], [0, 0, 1]])
-    pixel_matrix = crop @ intrinsics
+    pixel_matrix = additional_crop(args.sender) @ crop @ intrinsics
     inverse_pixel_matrix = np.linalg.inv(pixel_matrix)
     stream, frames = probe(args.video)
     wanted = {i for event in args.after for i in range(max(0, event-1-args.radius), min(len(frames), event+args.radius+1))}

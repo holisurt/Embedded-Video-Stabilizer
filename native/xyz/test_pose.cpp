@@ -12,6 +12,50 @@ void expect(bool condition, const char *message) {
         throw std::runtime_error(message);
 }
 
+std::vector<Decision> moving_segment(const Profile &profile, bool omit_sample) {
+    std::vector<Decision> result;
+    PoseStream stream(profile, {}, [&](Decision value) { result.push_back(std::move(value)); });
+    int frame_id = 0, sample_id = 0;
+    for (Ns ready = 0; ready <= 3'050'000'000; ready += 5'000'000) {
+        // Synthetic constant camera Z rate, with a timing gap between frames 44 and 45.
+        if (omit_sample && ready == 1'505'000'000)
+            continue;
+        stream.push_imu({sample_id++, ready, ready, {0, 0, 0.25}, true});
+        const Ns sensor = profile.offset_ns + 20'000'000 + frame_id*1'000'000'000LL/30;
+        if (frame_id < 90 && sensor <= ready + profile.offset_ns) {
+            Frame frame;
+            frame.id = frame_id++;
+            frame.sensor_ns = frame.observed_ns = sensor;
+            stream.push_frame(std::move(frame));
+        }
+    }
+    stream.finish();
+    expect(stream.stats().gaps == (omit_sample ? 1u : 0u) && stream.stats().missing_imu == 0,
+           "controlled timing gap and consecutive IMU IDs");
+    return result;
+}
+
+void test_segment_transition(const Profile &profile) {
+    const auto control = moving_segment(profile, false);
+    const auto split = moving_segment(profile, true);
+    expect(control.size() == 90 && split.size() == 90, "all neighboring camera poses have support");
+    for (std::size_t i = 0; i < split.size(); ++i)
+        expect(split[i].frame.id == control[i].frame.id && split[i].status == "stabilized",
+               "transition preserves frame order and decisions");
+    const auto crop = center_zoom(profile.zoom);
+    expect(split[44].phase == "segment" && split[45].phase == "stream", "clipped window boundary");
+    expect(cv::norm(split[44].measured - split[45].measured) > 0.1, "pose restarts across the gap");
+    expect(cv::norm(split[44].forward - crop) < 1e-12
+           && cv::norm(split[45].forward - crop) < 1e-12, "warp is continuous across an IMU gap");
+    for (const int i : {0, 29, 60, 89})
+        expect(cv::norm(split[i].forward - control[i].forward) < 1e-12,
+               "startup, full windows and ordinary EOF retain their warp");
+    for (const int i : {43, 46}) {
+        const double correction = cv::norm(split[i].forward - crop);
+        expect(correction > 0 && correction < 0.005, "warp fades smoothly on either side");
+    }
+}
+
 int main() {
     try {
         const Quat identity{1, 0, 0, 0};
@@ -62,6 +106,7 @@ int main() {
         }
         expect(result[1].lookahead_sensor_ns == 50'500'000 && result[4].phase == "tail", "clipped segment and end");
         expect(stream.stats().gaps == 1, "exact 10 ms gap threshold");
+        test_segment_transition(profile);
         std::cout << "XYZ pose contract passed\n";
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';

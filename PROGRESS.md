@@ -185,5 +185,18 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 
 ## XYZ-CPP-PAIRED-JUMP
 
-- Verified five candidate video jumps against 900 consecutive, synchronized panel IDs and constant MPEG-TS PTS. Controlled host replay reproduced a 7.16° warp step from one injected 10 ms interval with both neighboring frame poses valid. Host CTest and single-panel sealed replay regression passed.
-- Actual event attribution, independent sender checksum and Pi smoke are BLOCKED pending access to the original sender bundle. The investigation adds host evidence tools and leaves the runtime/profile at the proven paired-throughput revision. [Investigation and commands](reports/handoff/XYZ-CPP-PAIRED-JUMP.md)
+- Matched the original sender TS to `live.CYqmxf` and traced five recorded image jumps to IMU segment cuts with valid poses on both sides. Replayed all 900 logged homographies from the live motion ledger.
+- The shared C++ correction now fades to the same crop on both sides of an internal cut. The two main warp steps fell from 6.589° and 4.472° to numerical zero in replay. Host and Pi CTests passed 6/6, and the sealed single-panel 840-frame regression matched decoded pixels and pose/warp ledgers exactly.
+- PASS for stationary paired and stabilized trial Ethernet streams with 900/900 per layout, exact TS parity, source ID parity and zero queue overflow. Moving-rig validation after the fix is UNVERIFIED. [Investigation, diff and commands](reports/handoff/XYZ-CPP-PAIRED-JUMP.md)
+
+## XYZ-CPP-GAP-TRIAL-760
+
+- Matched `received(3).ts` to sender `live.XK2Y9X` by SHA-256. Three recorded image jumps near frame 760 occurred with full smoothing windows and full strength in the same continuous IMU segment. The logged rotation-only correction predicts 47–55 px of board movement while the RAW track turns.
+- Replayed 900/900 logged homographies and verified both panel IDs. Host CTest passed 6/6. The sealed single-panel regression retained all 840 decoded frames with identical pixel digests and pose/warp data.
+- No further runtime change. The remaining image/IMU disagreement has no validated timing, calibration or code correction from this capture. [Evidence and reproduction](reports/handoff/XYZ-CPP-GAP-TRIAL-760.md)
+
+## XYZ-CPP-PAIRED-CROP
+
+- Fused the additional 832×468 center crop into both paired sampling transforms. Host and Pi CTests passed 6/6. Sealed moving replay kept 840/840 paired IDs and cleared the render-mask border on all 840 frames. The stronger gap-trial pose replay retained invalid pixels on 43/900 frames.
+- PASS for the original single-panel framing, with exact frame lineage, poses, homographies and decoded digests on the 840-frame regression. Both new stationary Pi Ethernet paths passed 900/900 with exact TS parity, correct panel IDs and no FIFO overflow. Moving-rig use on the crop deployment remains UNVERIFIED. [Implementation, measurements and commands](reports/handoff/XYZ-CPP-PAIRED-CROP.md)
+- Release candidate verification PASS. The clean index export built and passed 6/6 host CTests. Its complete native source tree and demo profile match the tested Pi deployment byte for byte. The [runtime guide](docs/XYZ_CPP_RUNTIME.md) now covers C01 retrieval and deployment from the tagged source.

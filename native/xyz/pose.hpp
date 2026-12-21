@@ -104,8 +104,8 @@ private:
 
     std::optional<Quat> pose_at(Ns sensor_ns, bool eof, int &segment, std::string &reason) const;
     void associate(bool eof = false);
-    void emit_pose(const char *phase);
-    void drain(const char *phase);
+    void emit_pose(const char *phase, bool before_discontinuity = false);
+    void drain(bool end_of_stream);
 
     Profile profile_;
     Vec3 bias_;
@@ -120,7 +120,7 @@ private:
     Ns last_frame_ns_ = -1;
     Vec3 last_rate_{};
     int imu_segment_ = -1, active_segment_ = -1;
-    bool closed_ = false;
+    bool follows_discontinuity_ = false, closed_ = false;
 };
 
 }  // namespace xyz

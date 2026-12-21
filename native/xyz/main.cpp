@@ -1,4 +1,5 @@
 #include "render.hpp"
+#include "raw_crop.hpp"
 
 #include <opencv2/core.hpp>
 #include <signal.h>
@@ -195,6 +196,9 @@ int main(int argc, char *argv[]) {
             settings << argv[i] << '\n';
         settings << "warp=" << config.backend << "\nencoder=" << (config.hardware ? "h264_v4l2m2m" : "libx264")
                  << "\ni420=" << config.i420 << '\n';
+        if (config.paired)
+            settings << "paired_crop=" << paired_crop_x << ',' << paired_crop_y << ','
+                     << paired_crop_width << ',' << paired_crop_height << '\n';
         settings.close();
         if (mode == "replay")
             replay(args, profile, config);

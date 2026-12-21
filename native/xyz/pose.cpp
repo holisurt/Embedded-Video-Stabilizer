@@ -169,7 +169,7 @@ void PoseStream::associate(bool eof) {
         auto frame = std::move(waiting_.front());
         waiting_.pop_front();
         if (!q) {
-            drain(eof ? "tail" : "segment");
+            drain(eof);
             Decision decision;
             decision.frame = std::move(frame);
             decision.status = "invalid";
@@ -182,7 +182,7 @@ void PoseStream::associate(bool eof) {
             continue;
         }
         if (segment != active_segment_) {
-            drain("segment");
+            drain(false);
             active_segment_ = segment;
         }
         pending_.push_back({std::move(frame), normalize(*q), associated, associated-start});
@@ -191,7 +191,7 @@ void PoseStream::associate(bool eof) {
     }
 }
 
-void PoseStream::emit_pose(const char *phase) {
+void PoseStream::emit_pose(const char *phase, bool before_discontinuity) {
     const Ns start = now_ns();
     Decision decision;
     decision.lookahead_sensor_ns = pending_.back().frame.sensor_ns;
@@ -209,7 +209,19 @@ void PoseStream::emit_pose(const char *phase) {
     for (const auto &item : pending_)
         align(item.pose);
     sum *= 1.0 / (history_.size() + pending_.size());
-    decision.smoothed = slerp(decision.measured, normalize(sum), profile_.strength);
+    // Independent IMU segments cannot share poses. Fade the correction to the
+    // common RAW crop at each side of an internal cut, using only supported poses.
+    auto distance = profile_.lookahead;
+    if (follows_discontinuity_)
+        distance = std::min(distance, history_.size());
+    if (before_discontinuity)
+        distance = std::min(distance, pending_.size()-1);
+    auto strength = profile_.strength;
+    if (distance < profile_.lookahead) {
+        const double fraction = double(distance) / double(profile_.lookahead);
+        strength *= fraction*fraction*(3-2*fraction);
+    }
+    decision.smoothed = slerp(decision.measured, normalize(sum), strength);
     // Forward source to output. The renderer inverts this once for inverse sampling.
     decision.forward = crop_ * (((profile_.intrinsics * rotation(decision.smoothed))
                         * rotation(decision.measured).t()) * inverse_intrinsics_);
@@ -222,9 +234,11 @@ void PoseStream::emit_pose(const char *phase) {
     sink_(std::move(decision));
 }
 
-void PoseStream::drain(const char *phase) {
+void PoseStream::drain(bool end_of_stream) {
     while (!pending_.empty())
-        emit_pose(phase);
+        emit_pose(end_of_stream ? "tail" : "segment", !end_of_stream);
+    if (!end_of_stream && active_segment_ != -1)
+        follows_discontinuity_ = true;
     history_.clear();
     active_segment_ = -1;
 }
@@ -234,7 +248,7 @@ void PoseStream::finish() {
         return;
     closed_ = true;
     associate(true);
-    drain("tail");
+    drain(true);
 }
 
 }  // namespace xyz

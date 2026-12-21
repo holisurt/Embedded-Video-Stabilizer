@@ -1,45 +1,70 @@
-# Investigate the paired XYZ live jumps
+# XYZ C++ paired jump investigation
 
-## Disposition
+## Matched live evidence
 
-The recorded image jumps are reproducible in the only local candidate matching a 900-frame, 1920×540 live receiver stream and all the supplied landmarks. Root-cause attribution to the actual sender remains BLOCKED pending its bundle. The runtime, profile and both layout paths remain at `78e41d4a1cb32e8ac57b4641995d8e77e5d2833a`. This investigation adds host diagnostic tooling and a controlled fixture.
+The Pi sender bundle `/home/pi/project16-xyz-cpp-paired/live.ChmZzu/sender` and laptop `~/Project16-xyz-cpp/live.CYqmxf/receiver/received.ts` share SHA-256 `9d309868186520a04fdabbe18bd2c738938fbe674b4fceed4a99687e30da81d5`. The deployed source marker is `78e41d4a1cb32e8ac57b4641995d8e77e5d2833a`, and the executable SHA-256 is `38584fccfd3b91cea9c4a76417c84db213e696693baa54dfd1d464f88baf352e`. The starting branch HEAD is `782cccde8cca5876d4d8c24ef8c2b1b74a06dddd`, with the same native runtime as the deployed revision.
 
-## Receiver evidence
+Strict decoding yielded 900 H.264 frames at 1920×540 and 30 FPS. Zero-based decode order, encoder output index, camera source ID and both visible panel IDs all match 0–899. PTS increases by 3000 ticks at a time base of 1/90000 s. Camera sequence numbers start at six after startup and advance by one. The output schedule and the Pi's absolute CLOCK_BOOTTIME sensor timestamps are separate clocks. The evidence directory `outputs/live.ChmZzu.UaxEpQ` contains the read-only sender copy, the five ±15-frame camera/IMU/pose joins, ten diagnostic PNGs, and all 136 requested checkerboard tracks.
 
-The file is `/home/duyenhung/Project16-xyz-cpp/live.CYqmxf/receiver/received.ts`. Its SHA-256 is `9d309868186520a04fdabbe18bd2c738938fbe674b4fceed4a99687e30da81d5`. The other two local receiver runs are 960×540 and 1920×540 with 7.733 s duration, respectively. The sender checksum for `live.ChmZzu` still needs to be independently retrieved and compared. The prior operator verification is recorded in the task.
+| Decode step and both panel IDs | PTS (ticks) | Pi camera sensor time (ns) | Consecutive IMU IDs with long ready interval | Smoothing emission phase | Logged warp step |
+| --- | --- | --- | --- | --- | --- |
+| 172→173 | 516000→519000 | 13052170503000→13052203838000 | 1595→1596, 10.993 ms | segment→stream | 6.589° |
+| 202→203 | 606000→609000 | 13053170316000→13053203638000 | 1794→1795, 10.034 ms | segment→segment | 3.509° |
+| 351→352 | 1053000→1056000 | 13058136019000→13058169340000 | 2782→2783, 10.576 ms | segment→stream | 5.339° |
+| 653→654 | 1959000→1962000 | 13068200706000→13068234028000 | 4786→4787, 10.722 ms | segment→segment | 2.775° |
+| 663→664 | 1989000→1992000 | 13068533970000→13068567297000 | 4853→4854, 11.005 ms | segment→stream | 4.472° |
 
-FFprobe and strict FFmpeg decode returned 900 H.264 frames. Zero-based decoder indices, RAW IDs and STABILIZED IDs all run 0–899. PTS is on a 1/90000 time base, with a constant step of 3000 ticks. The five transitions are therefore consecutive coded pictures. The pixels themselves move at those transitions. This observation distinguishes the jumps from a cadence-only issue and leaves additional presentation jitter unmeasured.
+Each listed gap falls between the two camera timestamps after adding the configured +18 ms offset. The pose lookup support brackets at the two primary events are 1591/1592 to 1597/1598 and 4849/4850 to 4856/4857. Both frames on every listed transition have valid pose support. Frame 202 is the sole supported frame in a segment between two gaps, after 1788→1789 at 10.100 ms and before 1794→1795. It has identity correction because its clipped window contains only itself. The file `analysis/summary.json` carries the measured and smoothed quaternions, logged homography and per-frame timings. The measured and smoothed quaternion steps across independent integration references cannot be treated as physical angular velocities.
 
-For each window, the diagnostic extracts 15 frames on each side of the two adjacent event frames. It fits the same 9×6 checkerboard's inner corners and estimates the relative correction rotation using the sealed C01 K and the shared 1.24× crop. The angle measurement uses the first inner row. The center is the mean of the inner corners. These conventions explain small differences from the operator's board-outline measurement. The pure-rotation fit residual on the ten endpoint frames was 0.04–0.08 px RMS. All 136 distinct window frames were tracked.
+The gaps cut IMU integration, restart orientation in a fresh reference, drain the old lookahead, and clear its history. The independently clipped averages on the two sides produce different corrections even with valid pose support on both frames. At 172→173 the applied correction magnitude goes from 7.832° to 1.263°. At 663→664 it goes from 0.522° to 4.965°. The image-derived relative correction steps were 6.582° and 4.470°, respectively. The checkerboard rotation fit residual at the ten endpoint frames was 0.04–0.08 px RMS. The run had 20 active ready-time gaps, 0 invalid IMU samples, 0 IMU ID losses, and 0 invalid, bypassed or dropped camera decisions. The 33.321–33.335 ms camera steps at the five transitions are consistent with 30 FPS. The logs identify observation gaps, while the specific source of the delayed observations remains UNVERIFIED. Poll-side scheduling and sensor acquisition timestamps would be needed to distinguish acquisition from host observation delays.
 
-| Decoded step → RAW / STABILIZED source IDs | PTS step in ticks | RAW / STABILIZED image step | Image-estimated correction step | Sender event |
-| --- | --- | --- | ---: | --- |
-| 172→173 → 172→173 in both | 516000→519000 | Edge 0.67° / 6.94° | 6.58° | BLOCKED. The applied warp moves sharply toward the RAW orientation. |
-| 202→203 → 202→203 in both | 606000→609000 | Edge 1.41° / 4.18° | 3.51° | BLOCKED. Estimated correction leaves near identity. |
-| 351→352 → 351→352 in both | 1053000→1056000 | Edge 0.51° / 5.66° | 5.34° | BLOCKED. The applied warp moves sharply toward the RAW orientation. |
-| 653→654 → 653→654 in both | 1959000→1962000 | Center 17.13 / 94.15 px | 2.78° | BLOCKED. The applied warp changes direction. |
-| 663→664 → 663→664 in both | 1989000→1992000 | Center 31.81 / 153.94 px | 4.47° | BLOCKED. The applied warp moves away from near identity. |
+At the two primary events, render FIFO depth is one on both endpoints. Per-frame wait before render goes from 450.78 to 0.05 ms and 385.80 to 0.08 ms, respectively, as the clipped and full lookahead windows release frames at different times. Pipe writes on the endpoints take 2.26→2.81 ms and 2.45→3.20 ms. Consecutive submissions are 34.26 ms apart at the first event and 113.96 ms apart at the second. FFmpeg recorded 900 frames encoded and 900 packets muxed on bcm2835-codec `/dev/video11`, with aggregate progress only. A live playback pause is possible, especially at the second event. The file itself contains a changed warp at constant PTS. Per-frame encoder completion and display presentation timing are UNVERIFIED.
 
-At 172→173 the estimated correction magnitude is 7.83°→1.27°. At 663→664 it is 0.52°→4.96°. The candidate video carries neither the camera's original CLOCK_BOOTTIME timestamps nor the IMU timeline, frame phases, exact homographies, or render/encoder timing. A curve close to identity can be produced by ordinary smoothing as well as by clipped windows, so the image fit cannot identify a segment cut or a fallback decision.
+## Change and regression
 
-## Controlled mechanism and regression
+The shared C++ pose stream scales correction strength by a smoothstep of the distance in supported frames from the nearest internal cut, up to the existing 15-frame lookahead. At the last supported frame before and the first supported frame after a cut, the effective correction is zero and both warps equal the same crop. An isolated short segment can have weaker stabilization throughout. This is deliberate when the supported window offers little context. Startup and ordinary EOF use their original clipped-window behavior. Full windows away from a cut retain full strength. Gap classification, segment reset, frame selection, output order, +18 ms offset, 1.24× crop, and 960×540 per panel at 30 FPS retain their prior behavior. There is no interpolation across discontinuities. Both layouts share the same pose change.
 
-A host replay fixture generated a labeled 180-frame synthetic video and constant camera-Z gyro motion of 0.25 rad/s at 200 Hz. Two replay arms used the same images, profile and camera timestamps. The perturbation replaced one pair of 5 ms intervals with a 10 ms interval between source frames 89 and 90. The remaining input IMU IDs were consecutive. Both camera timestamps retained valid pose support. The ordinary arm kept the `stream→stream` phases and measured 0.00° correction step. The injected-gap arm emitted `segment→stream` and measured 7.16°. Both arms decoded 180/180 with matching paired IDs. The baseline pose code restarts integration at the new supported segment and drains the old smoothing window. The two independently clipped averages can thus yield a jump even when consecutive camera frames remain valid. This confirms a mechanism on controlled input. The cause in `live.ChmZzu` awaits its sender evidence.
+The new deterministic moving-gap case in `xyz_pose_contract` failed on the old code with `warp is continuous across an IMU gap` (CTest exit 8) and passed after the change. It isolates one omitted sample in a 200 Hz synthetic constant-rate stream, preserves consecutive IDs, verifies a measured-pose reset with supported camera frames on each side, and checks that the correction is continuous at the cut and returns to its prior behavior away from it. The prior coverage of unsupported frames at the exact 10 ms boundary still passes. Host and Pi builds and CTests each passed 6/6 using the existing SDKs.
 
-The fresh host CMake build and 6/6 CTests passed. Sealed moving-capture replay in the single-panel layout decoded 840/840 with the same frame IDs, pose, warp and decoded pixels as the installed host baseline. The diagnostic's exact SHA and CSV joins were also exercised against the unrelated, previously verified `paired-fix/after-paired` sender/receiver evidence. Pi smoke on the current investigation is BLOCKED. Laptop Ethernet `eno1` reported NO-CARRIER. SSH to `10.42.0.2` and the confirmed Pi hostname over Wi-Fi timed out or returned a routing failure. Hardware configuration and deployment were left in place.
+Using the live camera and active IMU ledgers and recorded startup bias, the old executable reproduces all 900 logged homographies with a maximum coefficient difference of 4.83e-13. Both replay arms use 900 synthetic black images because the original uncropped camera frames were absent from the sender bundle. Both decoded all 900 output pictures with two matching source IDs. Pose association, lookahead timestamps, measured quaternions, and frame decisions match between the replay arms. The table shows the observed panel motion alongside the calculated result of applying the fixed homography to the decoded RAW checkerboard coordinates. The post-fix checkerboard values are geometric predictions. The warp steps come from the two actual replay ledgers.
 
-## Reproduction and remaining data
+| Both source IDs | Observed RAW step | Observed STABILIZED step | Fixed board projection | Exact warp step before→after | Max warp step in 32-frame window before→after |
+| --- | --- | --- | --- | --- | --- |
+| 172→173 | 0.67° | 6.94° | 0.67° | 6.589°→0.000° | 6.589°→1.589° |
+| 202→203 | 1.41° | 4.18° | 1.41° | 3.509°→0.000° | 3.509°→0.601° |
+| 351→352 | 0.51° | 5.66° | 0.51° | 5.339°→0.000° | 5.339°→0.828° |
+| 653→654 | 17.13 px | 94.15 px | 17.13 px | 2.775°→0.000° | 4.472°→1.056° |
+| 663→664 | 31.81 px | 153.94 px | 31.81 px | 4.472°→0.000° | 4.472°→1.089° |
 
-Evidence and test output are under `/home/duyenhung/Project16-xyz-cpp/live-ChmZzu-investigation`. `receiver-analysis/` contains PTS, both IDs, checkerboard data, PNG pairs and the five CSV windows. `gap-reproduction.json` holds the controlled result. `fixture-control/` and `fixture-gap/` contain both replays and decisions.
+The separate sealed moving capture `capture-v2-retry` decoded 840/840 at 960×540 and 30 FPS in `--layout stabilized`. It had no segment cuts. Frame lineage, all homographies and quaternions, and decoded frame digests match the old executable exactly. The first attempt to validate that clip used `--marked` and exited 1 because host replay disables stamps by default. Strict unmarked decode and the digest comparison then passed. The paired pose-only replay was explicitly stamped for ID validation.
 
-On reconnection, copy the complete sender bundle read-only to a fresh local path. The exact required records are `sent.ts`, `camera.csv`, `imu.csv`, `frames.csv`, `bias.json`, `profile.json`, `settings.txt`, `metrics.json` and the FFmpeg logs. Read the running deployment's `source-revision.txt` and executable hash for provenance. The diagnostic requires exact sender/receiver TS hashes in sender mode, verifies encoder output index against visible IDs and extracts the associated camera timestamp, mapped IMU samples and discontinuities, logged correction, quaternion steps and render timing. Pose-step magnitudes spanning a reset also reflect the change in orientation reference. The runtime ledgers already include these fields. Walk the preceding and following windows before changing the pose stream.
+## Reproduction
+
+Run these commands from the C++ worktree. Use the host and Pi SDK setup in the [runtime guide](../../docs/XYZ_CPP_RUNTIME.md#build).
 
 ```bash
-cd "$HOME/Desktop/Embedding System/TermProject-xyz-cpp"
-art="$HOME/Project16-xyz-cpp/live-ChmZzu-investigation"
-run=$(mktemp -d "$art/sender-join.XXXXXX")
-scp -o StrictHostKeyChecking=yes -r   pi@10.42.0.2:/home/pi/project16-xyz-cpp-paired/live.ChmZzu/sender "$run/sender"
-PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 python3 tests/xyz/inspect_jump.py   "$HOME/Project16-xyz-cpp/live.CYqmxf/receiver/received.ts" --sender "$run/sender"   --intrinsics "$HOME/Project16-xyz-cpp/c01/intrinsics.json" --profile "$run/sender/profile.json"   --after 173 203 352 654 664 --out "$run/analysis"
+art="$HOME/Project16-xyz-cpp"
+evidence="$PWD/outputs/live.ChmZzu.UaxEpQ"
+sender="$evidence/live.ChmZzu/sender"
+out=$(mktemp -d "$PWD/outputs/live.ChmZzu-repeat.XXXXXX")
+export PYTHONPATH=tests/xyz:src:. PYTHONDONTWRITEBYTECODE=1
+python3 tests/xyz/inspect_jump.py "$art/live.CYqmxf/receiver/received.ts" \
+  --sender "$sender" --intrinsics "$art/c01/intrinsics.json" \
+  --profile "$sender/profile.json" --after 173 203 352 654 664 --out "$out/analysis"
+python3 "$evidence/compare-gap.py"
 ```
 
-The old debug bundle may have only the encoded paired video and sensor/pose logs. Exact image re-rendering needs original full, uncropped pre-warp camera frames. The paired RAW output is cropped and H.264 encoded, which limits its use to image-level verification. If the original camera frames are unavailable, compare a proposed correction using the actual IMU and camera ledgers at each frame ID first, then reproduce the image effect on a separate motion fixture. Use the [existing Ethernet runbook](../../docs/XYZ_CPP_RUNTIME.md#live-receiver-and-sender) for another paired run and preserve its sender and receiver bundles.
+The replay command takes `--video "$evidence/pose-input.mp4" --frames "$sender/camera.csv" --imu "$evidence/active-imu.csv" --capture "$evidence/capture.json" --profile "$sender/profile.json" --c01 "$art/c01" --layout paired --stamp yes` and a fresh `--output` per executable. The IMU ledger starts after the recorded last stationary bias sample.
+
+## Trial deployment
+
+The trial is `/home/pi/project16-xyz-cpp-gap-trial.j5V0wM`. It was built from `782cccde8cca5876d4d8c24ef8c2b1b74a06dddd` plus the native diff with SHA-256 `e95715f1b2d353949d95d4edf6d0754b24e634ccf10023c152f3b061dd9914d7`, stored with the local trial evidence. Trial executable SHA-256 is `fb0cb99bd5508d7cfb8140ce53ac854f83edb013117c300d95c00a799debac51`. The deployed rollback path is `/home/pi/project16-xyz-cpp-paired`. The moving-rig assessment needs the operator's roll, pitch and yaw run. Use the [receiver, FFplay and sender commands](../../docs/XYZ_CPP_RUNTIME.md#live-receiver-and-sender) with the trial directory in the sender terminal. Hold the rig stationary during bias collection and start moving after `CAMERA_STARTED`.
+
+The paired and stabilized smoke runs were stationary and consecutive over Ethernet. Each sender and receiver exited 0. Strict decode verified H.264, 30 FPS, output IDs 0–899 and the dimensions below. Both used V3D 4.2.14.0, libyuv and bcm2835 H.264 on `/dev/video11`. Both had zero invalid frames, zero dropped frames, no camera sequence losses or FIFO overflow, and a render queue peak of 15/33. The Pi reported throttle flags `0x0` before and after each run. The trial profile matches the original deployed profile byte for byte. The original executable and bundle checksums were rechecked after the smoke runs.
+
+| Stationary trial | Output | Captured / sent / decoded | Active IMU gaps ≥10 ms | Steady submission FPS | Render queue wait median / P95 | TS SHA-256 at both ends |
+| --- | --- | --- | ---: | ---: | --- | --- |
+| Paired, `smoke.j3D6u1` | 1920×540 | 900 / 900 / 900 | 7 | 30.022 | 0.053 / 0.099 ms | `d277a48bb769a20a94c56bdc5169b19e6cf91eeeae86e49709d68b34cdd97418` |
+| Stabilized, `smoke.kqAPtp` | 960×540 | 900 / 900 / 900 | 0 | 30.015 | 0.050 / 0.070 ms | `7f19c9d5ae0c3a3dccb286413a7ac59550b59ba0201b5717a6d58d9d42b4a3e7` |
+
+Steady timing uses streaming decisions with more than 490 ms of recorded lookahead, and consecutive output indices for the cadence estimate. Queue wait is `render_start_ns - ready_ns` on the Pi. The smoke logs are under `outputs/live.ChmZzu.UaxEpQ/pi-paired` and `pi-stabilized`. The host and Pi CTest invocations use `EGL_PLATFORM=surfaceless ctest --test-dir build --output-on-failure` with `LIBGL_ALWAYS_SOFTWARE=1` also set on the host.

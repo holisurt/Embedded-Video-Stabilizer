@@ -2,15 +2,40 @@
 
 `xyz_stabilizer` is a C++ executable for replay, live capture and MPEG-TS reception. The V2 experimental profile is derived from the published launcher. C01 supplies the intrinsic parameters. C02 remains FAIL.
 
+## Prepare the release inputs
+
+Run the laptop commands from the root of the release-tag checkout. Build and CTest use the checked-out source. Sender and replay additionally require the sealed C01 bundle. The receiver needs only the executable. Repository access is required for both the source and the existing C01 asset.
+
+On the laptop, extract just the C01 validation directory from the previously published deployment archive. Keep the release checkout separate from the build and calibration files.
+
+```bash
+art="$HOME/Project16-xyz-cpp"
+mkdir -p "$art"
+inputs=$(mktemp -d "$art/c01-release.XXXXXX")
+gh release download project16-demo-20261218 \
+  --repo holisurt/Embedded-Video-Stabilizer \
+  --pattern experimental-xyz-bounded.tar --dir "$inputs"
+tar -xf "$inputs/experimental-xyz-bounded.tar" -C "$inputs" ./c01/validation
+c01="$inputs/c01/validation"
+(
+  cd "$c01" &&
+  printf '%s  SHA256SUMS\n' 08e19081a14d79c163b6ec89228cc6ff90f161ff9b02ed99dda12e799c432c5f |
+    sha256sum -c - &&
+  sha256sum --strict -c SHA256SUMS
+)
+```
+
+Live capture on a different camera or rig still requires the supported camera signature and hardware. The supplied calibration and experimental profile describe the tested rig. Replay also uses a separate raw recording and its camera, gyro and bias ledgers. The sealed moving capture used for qualification is outside the source release.
+
 ## Build
 
 The Linux host build requires a C++17 compiler, CMake, pkg-config, OpenCV 4 core/imgproc/calib3d development files, json-c, OpenSSL 3 libcrypto for C01 bundle integrity, EGL/GLES development files and FFmpeg/FFprobe executables. The Pi build additionally requires C++20, libcamera 0.8 development files and libyuv. FFplay is optional. Replay uses OpenCV CPU by default. Send defaults to V3D, libyuv and FFmpeg `h264_v4l2m2m`.
 
-From the standalone worktree on the laptop:
+From the release checkout on the laptop, with development packages available:
 
 ```bash
-cd "$HOME/Desktop/Embedding System/TermProject-xyz-cpp"
 art="$HOME/Project16-xyz-cpp"
+mkdir -p "$art"
 cmake -S native -B "$art/build-host" -DCMAKE_BUILD_TYPE=Release \
   -DEVS_BUILD_XYZ=ON -DEVS_TEST_SHADER_FAILURE=ON
 cmake --build "$art/build-host" -j4
@@ -27,11 +52,26 @@ export PKG_CONFIG_PATH="$sdk/usr/lib/$(gcc -print-multiarch)/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$sdk"
 ```
 
-The Pi deployment uses `/home/pi/project16-xyz-cpp`. To build from that directory, use the following commands. For a fresh deploy, copy `native/` and `configs/xyz-demo.json` under `source/` and copy the verified C01 validation directory to `c01/`. The local SDK was prepared with `scripts/prepare_xyz_sdk.sh pi` from the worktree, by running the script on the Pi with `$PWD/sdk` as the destination. This script uses existing package indexes and extracts development files beside the build. The Pi runtime libraries already come from its distro. On the paired-fix deploy, run the build from `/home/pi/project16-xyz-cpp-paired` and set `sdk=/home/pi/project16-xyz-cpp/sdk/root` to reuse the verified SDK.
+For a fresh Pi deployment, copy the source, SDK helper and verified C01 bundle from the laptop. The example creates a fresh `~/project16-xyz-cpp-crop` on the demo Pi. Use its verified SSH host key.
 
 ```bash
-ssh -o StrictHostKeyChecking=yes pi@10.42.0.2
-cd "$HOME/project16-xyz-cpp"
+stage=$(mktemp -d "$art/pi-source.XXXXXX")
+mkdir -p "$stage/source/configs" "$stage/source/scripts"
+cp -a native "$stage/source/"
+cp configs/xyz-demo.json "$stage/source/configs/"
+cp scripts/prepare_xyz_sdk.sh "$stage/source/scripts/"
+cp -a "$c01" "$stage/c01"
+tar -C "$stage" -cf - source c01 |
+  ssh -F /dev/null -o StrictHostKeyChecking=yes pi@10.42.0.2 \
+    'set -eu; deploy="$HOME/project16-xyz-cpp-crop"; mkdir "$deploy"; tar -xf - -C "$deploy"'
+```
+
+Build on the Pi using matching runtime libraries from its distribution. The SDK helper downloads matching development packages from the existing package indexes and extracts them locally. An existing compatible SDK can be reused by setting `sdk` to its `root` directory and skipping the preparation command.
+
+```bash
+ssh -F /dev/null -o StrictHostKeyChecking=yes pi@10.42.0.2
+cd "$HOME/project16-xyz-cpp-crop"
+bash source/scripts/prepare_xyz_sdk.sh pi "$PWD/sdk"
 sdk="$PWD/sdk/root"
 export PKG_CONFIG_PATH="$sdk/usr/lib/$(gcc -print-multiarch)/pkgconfig"
 export PKG_CONFIG_SYSROOT_DIR="$sdk"
@@ -44,10 +84,9 @@ cmake --install build --prefix dist
 
 ## Replay, parity and benchmark
 
-Use a verified capture bundle containing the raw MP4, camera ledger, IMU ledger and its capture bias. The video must be 960×540 at 30 FPS and carry one image per queued camera row. The runtime preserves integer nanosecond timestamps and source IDs in `frames.csv`. The output video uses CFR timestamps in output order. Each paired replay view uses the same rectification and 1.24× center crop. The RAW view omits the stabilization rotation. With `--dump yes`, every retained output has a pre-encode stabilized BGRA plane and one mask byte per pixel, 255 for valid and 0 for invalid. The dump precedes labels and I420 conversion.
+Use a verified capture bundle containing the raw MP4, camera ledger, IMU ledger and its capture bias. The video must be 960×540 at 30 FPS and carry one image per queued camera row. The runtime preserves integer nanosecond timestamps and source IDs in `frames.csv`. The output video uses CFR timestamps in output order. Paired replay uses shared rectification and 1.24× base framing, followed by a fixed crop of 832×468 at (64, 36) rescaled to 960×540 per panel. The RAW view omits the stabilization rotation. The renderer folds the extra crop into both sampling transforms and records the STABILIZED output homography and valid pixel count in `frames.csv`. With `--dump yes`, the BGRA and mask dumps use the final STABILIZED geometry before labels and I420 conversion. Use `--layout stabilized` for pixel parity against the Python reference at the base framing.
 
 ```bash
-cd "$HOME/Desktop/Embedding System/TermProject-xyz-cpp"
 art="$HOME/Project16-xyz-cpp"
 capture="$art/capture-v2-retry"
 profile="$PWD/configs/xyz-demo.json"
@@ -57,14 +96,14 @@ run=$(mktemp -d "$art/replay.XXXXXX")
 "$art/dist-host/bin/xyz_stabilizer" replay \
   --video "$capture/raw.mp4" --frames "$capture/frames.csv" \
   --imu "$capture/imu.csv" --capture "$capture/capture.json" \
-  --profile "$profile" --c01 "$art/c01" --layout paired --dump yes --output "$run/cpp"
+  --profile "$profile" --c01 "$c01" --layout stabilized --dump yes --output "$run/cpp"
 
 export PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1
 python3 tests/xyz/compare_runtime.py python --profile "$profile" \
-  --capture "$capture" --c01 "$art/c01" --dump --output "$run/python"
+  --capture "$capture" --c01 "$c01" --dump --output "$run/python"
 python3 tests/xyz/compare_runtime.py compare "$run/python" "$run/cpp" --pixels
 python3 tests/xyz/compare_runtime.py decode "$run/cpp/stabilized.mp4" \
-  --ledger "$run/cpp/frames.csv" --panels 2 --marked
+  --ledger "$run/cpp/frames.csv" --panels 1
 ffplay "$run/cpp/stabilized.mp4"
 ```
 
@@ -94,18 +133,18 @@ ffplay -hide_banner -loglevel warning -flags low_delay -probesize 32768 \
   -analyzeduration 100000 -sync ext 'udp://127.0.0.1:5611?fifo_size=4096&overrun_nonfatal=1'
 ```
 
-Start the Pi sender from the paired-fix deployment once the receiver is ready. Hold the rig stationary during `BIAS_STATIONARY`. Start moving the rig after `CAMERA_STARTED`. The RAW and STABILIZED views carry the same source ID and use the same C01 rectification and center crop.
+Start the Pi sender from the new deployment once the receiver is ready. On the tested rig the pre-existing crop-trial deployment is `/home/pi/project16-xyz-cpp-crop-trial.qN3wlr`. Hold the rig stationary during `BIAS_STATIONARY`. Start moving the rig after `CAMERA_STARTED`. The RAW and STABILIZED views carry the same source ID and each receives the fixed crop before labeling, composition and encoding. FFplay displays the full stream with its normal input settings.
 
 ```bash
-ssh -tt -o StrictHostKeyChecking=yes pi@10.42.0.2
-cd "$HOME/project16-xyz-cpp-paired"
+ssh -F /dev/null -tt -o StrictHostKeyChecking=yes pi@10.42.0.2
+cd "$HOME/project16-xyz-cpp-crop"
 run=$(mktemp -d "$PWD/live.XXXXXX")
 EGL_PLATFORM=surfaceless dist/bin/xyz_stabilizer send \
   --profile source/configs/xyz-demo.json --c01 c01 --seconds 30 --layout paired \
   --source-ip 10.42.0.2 --destination-ip 10.42.0.1 --port 5610 --output "$run/sender"
 ```
 
-Set `--layout stabilized` for a single 960×540 panel. To return to the previous C++ deploy, use `cd "$HOME/project16-xyz-cpp"` and `--layout stabilized` with a fresh output directory. Run one sender at a time so that it can acquire the camera and IMU.
+Set `--layout stabilized` for a single 960×540 panel at the base framing. To return to the gap-trial deployment with the original paired framing, use `cd "$HOME/project16-xyz-cpp-gap-trial.j5V0wM"` and a fresh output directory. Run one sender at a time so that it can acquire the camera and IMU. [Crop trial and verification](../reports/handoff/XYZ-CPP-PAIRED-CROP.md)
 
 Afterward, `ffprobe -v error -count_frames -select_streams v:0 -show_streams "$run/receiver/received.ts"` reports decoded frames on the laptop. The Pi's local `sent.ts` permits a byte comparison with the receiver TS. `encoder-progress.txt` gives aggregate FFmpeg progress and `encoder.log` identifies the device and driver. `datagrams.csv` records laptop CLOCK_BOOTTIME observations. Pi sensor timestamps use Pi CLOCK_BOOTTIME. Display latency needs its own measurement.
 
@@ -132,7 +171,7 @@ ssh -tt -o StrictHostKeyChecking=yes pi@10.42.0.2 \
 
 - Subtract the stationary bias in native IMU coordinates. Multiply the column vector by the release's R_CI to enter camera coordinates. Camera +X points right, +Y down and +Z forward. Map IMU ready time to the camera clock with +18 ms. Integrate the negative trapezoidal body rate by left-multiplying the Hamilton wxyz world-to-camera quaternion.
 - Reset pose to identity at the start of a supported IMU segment. A 10 ms interval, missing IMU ID or invalid/saturated sample breaks support. Interpolate within one segment. An exact sample needs a supported neighbor. Drain the previous segment with a clipped window and omit frames without a pose from stabilization and encoding.
-- Align window quaternions to the measured hemisphere. Average and normalize across ±15 associated camera frames with clipped edges. With strength 1, the result is the normalized mean orientation. Compute the forward homography as `crop × K × R_smooth × transpose(R_measured) × inverse(K)` on the rectified raster. CPU and GLES sample using the inverse and validate source support.
+- Align window quaternions to the measured hemisphere. Average and normalize across ±15 associated camera frames with clipped edges. At an internal IMU discontinuity, scale correction strength with a smoothstep over the existing 15 supported frames on either side. The nearest supported frame on each side uses the shared RAW crop. The startup and ordinary end-of-stream windows use the configured strength. Compute the forward homography as `crop × K × R_smooth × transpose(R_measured) × inverse(K)` on the rectified raster. CPU and GLES sample using the inverse and validate source support. [Paired motion investigation](../reports/handoff/XYZ-CPP-PAIRED-JUMP.md)
 - The render FIFO holds up to 33 decisions. Replay throttles the producer when it fills. Live reports overflow along with source frame ID, phase and queue depth. `frames.csv` includes `render_queue_depth` immediately before each dequeue. Camera ingress holds 24 frames, and the native IMU acquisition FIFO holds 1024 samples. Each thread that owns EGL performs its own context setup and cleanup.
 - `arrival_ns` and `latest_arrival_ns` mark arrival of a retained frame and its last contributing future frame. Per-frame hold is their difference. Per-frame outside-lookahead latency is `submitted_ns - latest_arrival_ns`. Both terms use the current process clock. Original input `sensor_ns` and `observed_ns` belong to the saved capture during replay, and the replay runner uses those clocks only to schedule events and report the original lookahead span.
 - The summary uses contiguous output cadence and stream frames with an approximately full future window. The host replay decoder is part of the measured run. Unpaced replay fills bounded queues and has no physical 500 ms wall-clock wait. Real-time replay paces admissions from recorded callback and IMU availability times. Frame-level pipe completion is separate from FFmpeg encoding and receiver datagrams. RSS is the kernel's process peak. FFmpeg child peak is reported separately.

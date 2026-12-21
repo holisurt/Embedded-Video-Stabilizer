@@ -232,9 +232,10 @@ void RenderLane::run() {
     const auto file = config_.output / (config_.udp.empty() ? "stabilized.mp4" : "sent.ts");
     Pipe encoder(encoder_command(output_width, config_.hardware, file, config_.udp),
                  Pipe::Direction::write, config_.output/"encoder.log", config_.output/"encoder-progress.txt");
+    const Mat3 paired_crop = center_zoom(paired_crop_zoom);
     std::optional<RawCrop> raw_crop;
     if (config_.paired)
-        raw_crop.emplace(config_.zoom);
+        raw_crop.emplace(paired_crop_zoom * config_.zoom);
     {
         std::lock_guard lock(mutex_);
         stats_.renderer = warper.renderer();
@@ -263,8 +264,11 @@ void RenderLane::run() {
         int valid_pixels = 0;
         evs_timing timing{};
         const bool keep = decision.status == "stabilized";
+        Mat3 forward;
         if (keep) {
-            const auto inverse = decision.forward.inv();
+            // Crop in the framed output coordinates, then sample the input once.
+            forward = config_.paired ? paired_crop * decision.forward : decision.forward;
+            const auto inverse = forward.inv();
             warper.apply(frame.rectified, inverse, frame.id, output, mask, timing);
             valid_pixels = cv::countNonZero(mask);
             const Ns warped = now_ns();
@@ -310,7 +314,7 @@ void RenderLane::run() {
             for (const auto &q : {decision.measured, decision.smoothed})
                 for (const auto value : q.val)
                     ledger << ',' << value;
-            for (const auto value : decision.forward.val)
+            for (const auto value : forward.val)
                 ledger << ',' << value;
         } else {
             ledger << std::string(17, ',');
