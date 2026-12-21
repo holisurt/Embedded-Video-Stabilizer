@@ -4,7 +4,7 @@
 
 ## Prepare the release inputs
 
-Run the laptop commands from the root of your checkout. Build and CTest use the checked-out source. Sender and replay additionally require the sealed C01 bundle. The receiver needs only the executable. Repository access is required for both the source and the existing C01 asset.
+Run the laptop commands from the root of your checkout. The repository and the C01 deployment asset are available by HTTPS without authentication. Sender and replay require the sealed C01 bundle. The installed executable and its runtime libraries suffice for receiving a stream.
 
 On the laptop, extract just the C01 validation directory from the previously published deployment archive. Keep the release checkout separate from the build and calibration files.
 
@@ -29,33 +29,39 @@ gh release download project16-demo-20261218 \
 c01="$inputs/c01/validation"
 ```
 
-Live capture on a different camera or rig still requires the supported camera signature and hardware. The supplied calibration and experimental profile describe the tested rig. Replay also uses a separate raw recording and its camera, gyro and bias ledgers. The 840-frame `capture-v2-retry` bundle is a separate project handoff input outside Git and the demo TAR/ZIP. Obtain the entire directory from the project operator, including `SHA256SUMS`, and place it at `$art/capture-v2-retry`. The manifest SHA-256 is `29cde15ddfd658757dc3fa5c88babd110d67c39476e6f2410e24e606123cf4ad`. The profile records this digest and the launcher digest. C++ validates C01 in the runtime. Verify the capture and launcher externally before claiming release parity. A player-ready MP4 from the course ZIP cannot supply the raw capture ledgers.
+The supplied camera intrinsics and experimental profile describe the tested rig and require its supported camera signature.
 
-To audit the Python XYZ launcher's provenance or recover it for rollback, use `Project16-V2-XYZ-Release.zip` from the private release `v2-xyz-demo`. Run these from the checkout root. The harness requires Python 3.11+, NumPy and OpenCV.
+## Unpack the replay capture
+
+Receive `capture-v2-retry.tar.gz` directly from the project operator. The GitHub deployment TAR supplies C01. The separate handoff archive supplies the 840-frame raw MP4, camera and IMU ledgers, capture bias and supporting records. Keep the capture outside Git and GitHub Releases.
+
+Set `archive` to the absolute path of the received file. The archive extracts one directory, `capture-v2-retry/`, under `$HOME/Project16-xyz-cpp`. If a verified copy is already present there, use it or choose a fresh parent for unpacking.
 
 ```bash
-release=$(mktemp -d "$art/python-xyz-release.XXXXXX")
-gh release download v2-xyz-demo --repo holisurt/Embedded-Video-Stabilizer \
-  --pattern Project16-V2-XYZ-Release.zip --dir "$release"
+art="$HOME/Project16-xyz-cpp"
+archive="/absolute/path/to/capture-v2-retry.tar.gz"
+capture="$art/capture-v2-retry"
 (
   set -e
-  cd "$release"
-  printf '%s  Project16-V2-XYZ-Release.zip\n' d7f22be0f48b15c1f1f68e61b20f7ab9419eafcc1feaaaef4d3d7379d30 |
-    sha256sum -c -
-  unzip -j Project16-V2-XYZ-Release.zip '*project16_v2_live.py' -d .
-  printf '%s  project16_v2_live.py\n' 2b8048aff8b5524c183a48d4fcb9c48c799aed7a18e61fb93766ae0d54e3858f |
-    sha256sum -c -
+  printf '%s  %s\n' 285d18d0a29e1d93af6f9195d068e0b2a9b91d0927fd5068ca10eeabbb20be29 "$archive" |
+    sha256sum --strict -c -
+  test ! -e "$capture"
+  mkdir -p "$art"
+  tar -xzf "$archive" -C "$art"
+  cd "$capture"
+  printf '%s  SHA256SUMS\n' 29cde15ddfd658757dc3fa5c88babd110d67c39476e6f2410e24e606123cf4ad |
+    sha256sum --strict -c -
+  sha256sum --strict -c SHA256SUMS
 ) || exit 1
-launcher="$release/project16_v2_live.py"
-PYTHONPATH=src:. python3 tests/xyz/compare_runtime.py provenance \
-  --profile configs/xyz-demo.json --launcher "$launcher"
 ```
+
+The next replay step uses `raw.mp4`, `frames.csv`, `imu.csv` and `capture.json` directly inside that directory. [Replay commands](#replay-parity-and-benchmark)
 
 ## Build
 
 The Linux host build requires a C++17 compiler, CMake, pkg-config, OpenCV 4 core/imgproc/calib3d development files, json-c, OpenSSL 3 libcrypto for C01 bundle integrity, EGL/GLES development files and FFmpeg/FFprobe executables. The Pi build additionally requires C++20, libcamera 0.8 development files and libyuv. FFplay is optional. Replay uses OpenCV CPU by default. Send defaults to V3D, libyuv and FFmpeg `h264_v4l2m2m`.
 
-On a Debian-family host, the [README package command](../README.md#clone-get-c01-and-build-on-linux) installs the development dependencies. Run CMake from the checkout root with those dependencies or a compatible SDK.
+On a Debian-family host, the [README package command](../README.md#clone-and-build) installs the development dependencies. Run CMake from the checkout root with those dependencies or a compatible SDK.
 
 ```bash
 art="$HOME/Project16-xyz-cpp"
@@ -132,24 +138,33 @@ profile="$PWD/configs/xyz-demo.json"
 ) || exit 1
 run=$(mktemp -d "$art/replay.XXXXXX")
 
+for layout in paired stabilized; do
+  "$art/dist-host/bin/xyz_stabilizer" replay \
+    --video "$capture/raw.mp4" --frames "$capture/frames.csv" \
+    --imu "$capture/imu.csv" --capture "$capture/capture.json" \
+    --profile "$profile" --c01 "$c01" --layout "$layout" --output "$run/$layout"
+done
+
+ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=width,height,avg_frame_rate,nb_read_frames "$run/paired/stabilized.mp4"
+ffprobe -v error -count_frames -select_streams v:0 \
+  -show_entries stream=width,height,avg_frame_rate,nb_read_frames "$run/stabilized/stabilized.mp4"
+ffplay "$run/paired/stabilized.mp4"
+```
+
+Expect 840 decoded frames at 30 FPS in each layout. To compare pre-encode pixels with the Python reference, run C++ again with `--layout stabilized --dump yes` and a fresh output directory.
+
+```bash
 "$art/dist-host/bin/xyz_stabilizer" replay \
   --video "$capture/raw.mp4" --frames "$capture/frames.csv" \
   --imu "$capture/imu.csv" --capture "$capture/capture.json" \
   --profile "$profile" --c01 "$c01" --layout stabilized --dump yes --output "$run/cpp"
-
 export PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1
 python3 tests/xyz/compare_runtime.py python --profile "$profile" \
   --capture "$capture" --c01 "$c01" --dump --output "$run/python"
 python3 tests/xyz/compare_runtime.py compare "$run/python" "$run/cpp" --pixels
-python3 tests/xyz/compare_runtime.py decode "$run/cpp/stabilized.mp4" \
-  --ledger "$run/cpp/frames.csv" --panels 1
-"$art/dist-host/bin/xyz_stabilizer" replay \
-  --video "$capture/raw.mp4" --frames "$capture/frames.csv" \
-  --imu "$capture/imu.csv" --capture "$capture/capture.json" \
-  --profile "$profile" --c01 "$c01" --layout paired --output "$run/paired"
 python3 tests/xyz/compare_runtime.py decode "$run/paired/stabilized.mp4" \
   --ledger "$run/paired/frames.csv" --expected 840 --panels 2 --marked
-ffplay "$run/paired/stabilized.mp4"
 ```
 
 For performance, use `--layout stabilized` on C++, omit the dump and run both with `--pace unpaced`, then again with `--pace realtime` and fresh output paths. On the Pi, copy the baseline `src/` and `scripts/` from the released commit plus `tests/xyz/compare_runtime.py` into the independent benchmark tree. Run from that tree with `PYTHONPATH=src:.`. Give both arms `--backend v3d --encoder hardware --i420 libyuv`. Point the Python arm to the installed library using `--library "$HOME/project16-xyz-cpp-crop/dist/lib/libevs_gpu.so"` for the deployment above. Use the same capture, profile and C01 for both. Save per-frame results and summarize with:
@@ -196,7 +211,7 @@ In the laptop receiver terminal afterward, `ffprobe -v error -count_frames -sele
 
 ## Roll back to the Python XYZ demo
 
-To return to the release demo, let the C++ sender end and close FFplay with `q`. Start the release receiver on ports 5600 and 5601 and launch the released Python XYZ sender from its existing deploy path. Run the receiver from the laptop checkout root:
+To return to the release demo, let the C++ sender end and close FFplay with `q`. The Python XYZ receiver accepts MPEG-TS on UDP 5600 and forwards preview to FFplay on loopback UDP 5601. Run the receiver from the laptop checkout root:
 
 ```bash
 art="$HOME/Project16-xyz-cpp"
@@ -207,7 +222,36 @@ PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 python3 -m scripts.experimental_xyz r
   --expected-frames 420 --output "$out/receiver"
 ```
 
-Use the viewer command above with UDP port 5601. The original release launcher is available on the Pi at `/tmp/project16_v2_live.py`. If the temporary file is absent, recover the verified launcher from the original Python XYZ handoff package and transfer it to that path. The earlier Python demo profile and ports are described in the [Python XYZ runbook](EXPERIMENTAL_XYZ.md). Launch it from the original deploy:
+In the viewer terminal, open FFplay on `udp://127.0.0.1:5601?fifo_size=4096&overrun_nonfatal=1`. The original Pi deploy runs `/tmp/project16_v2_live.py`. [Python XYZ runbook](EXPERIMENTAL_XYZ.md)
+
+Download `Project16-V2-XYZ-Release.zip` from the public `v2-xyz-demo` release if the Pi needs a fresh copy of the launcher. Run from the laptop checkout root with `curl` and `unzip` installed. The optional provenance check uses Python 3.11+, NumPy and OpenCV.
+
+```bash
+art="$HOME/Project16-xyz-cpp"
+mkdir -p "$art"
+release=$(mktemp -d "$art/python-xyz-release.XXXXXX")
+curl --fail --show-error --silent --location \
+  --output "$release/Project16-V2-XYZ-Release.zip" \
+  https://github.com/holisurt/Embedded-Video-Stabilizer/releases/download/v2-xyz-demo/Project16-V2-XYZ-Release.zip || exit 1
+(
+  set -e
+  cd "$release"
+  printf '%s  Project16-V2-XYZ-Release.zip\n' d7f22be0f48b15c1f1f68e61b20f7ab9419eafcc1feaaaef4c5af4d3d7379d30 |
+    sha256sum -c -
+  unzip -j Project16-V2-XYZ-Release.zip '*project16_v2_live.py' -d .
+  printf '%s  project16_v2_live.py\n' 2b8048aff8b5524c183a48d4fcb9c48c799aed7a18e61fb93766ae0d54e3858f |
+    sha256sum -c -
+) || exit 1
+launcher="$release/project16_v2_live.py"
+PYTHONPATH=src:. python3 tests/xyz/compare_runtime.py provenance \
+  --profile configs/xyz-demo.json --launcher "$launcher"
+```
+
+If the file is absent from the Pi, copy the verified launcher from the laptop. Launch the Python sender from its existing deploy after the receiver is ready:
+
+```bash
+scp -o StrictHostKeyChecking=yes "$launcher" pi@10.42.0.2:/tmp/project16_v2_live.py
+```
 
 ```bash
 ssh -tt -o StrictHostKeyChecking=yes pi@10.42.0.2 \

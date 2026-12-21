@@ -1,18 +1,17 @@
 # Project 16 final demo evidence
 
-The course ZIP and exact Pi deployment archive are attached to the [Project 16 demo release](https://github.com/holisurt/Embedded-Video-Stabilizer/releases/tag/project16-demo-20261218) in the private course repository. Open the ZIP's two MP4s for projection. It also includes the original LAN MPEG-TS and a package manifest. [Live runbook](../../../docs/EXPERIMENTAL_XYZ.md) · [Vietnamese results](../../PROJECT16_RESULTS.vi.md)
+The course ZIP and exact Pi deployment archive are attached to the [Project 16 demo release](https://github.com/holisurt/Embedded-Video-Stabilizer/releases/tag/project16-demo-20261218). Open the ZIP's two MP4s for projection. It also includes the original LAN MPEG-TS and a package manifest. [Live runbook](../../../docs/EXPERIMENTAL_XYZ.md) · [Vietnamese results](../../PROJECT16_RESULTS.vi.md)
 
 | Release asset | Contents |
 | --- | --- |
 | `Project16_EmbeddedVideoStabilizer_HaTrungDung_PhamHuyHoang_HaDuyenHung.zip` | Course handoff with the 840-frame offline comparison, the 416-frame live MP4 and original `received.ts`, instructions and results |
 | `experimental-xyz-bounded.tar` | Exact source archive extracted onto the Pi, including the accepted C01 bundle, profile, configs and deployment manifest |
 
-The videos and archive are release assets so they remain outside Git history. With repository access, download both using:
+The videos and archive are release assets so they remain outside Git history. Use the release page for the course ZIP. The C01 deployment archive downloads directly over HTTPS:
 
 ```bash
-gh release download project16-demo-20261218 \
-  --repo holisurt/Embedded-Video-Stabilizer \
-  --pattern '*.zip' --pattern 'experimental-xyz-bounded.tar'
+curl --fail --show-error --silent --location --output experimental-xyz-bounded.tar \
+  https://github.com/holisurt/Embedded-Video-Stabilizer/releases/download/project16-demo-20261218/experimental-xyz-bounded.tar
 ```
 
 ## Deployed source

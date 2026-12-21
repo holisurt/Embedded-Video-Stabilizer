@@ -206,3 +206,9 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 - C++ XYZ is the README entry point. The [runtime guide](docs/XYZ_CPP_RUNTIME.md) pins the paired crop source, C01 asset and sealed replay input, and records the Pi build, Ethernet live ports and Python rollback. The [archive index](archive/) maps retired experiment paths and their dependencies.
 - Host PASS for clean-source build and install, 6/6 CTests, paired and stabilized 840-frame replay with exact tag parity, the 900-frame receiver loopback and the Python/hybrid regression. The synthetic native contract passes. Exact synthetic cross-language parity at IMU cuts fails on both the tag and cleanup due to the tag's native correction fade.
 - Pi live on the cleanup checkout remains UNVERIFIED. C02 remains FAIL. The original worktree's 26 C02 files, index and stash match the preserved snapshot. [Verification and handoff](reports/handoff/CPP-XYZ-CLEANUP.md)
+
+## CPP-XYZ-MAIN-HANDOFF · 2026-12-21 (ICT)
+
+- PASS for anonymous default HTTPS clone and independent downloads of the C01 TAR and Python rollback ZIP. Verified the deployment TAR and all five C01 payloads. Corrected the rollback ZIP checksum and checked its launcher against the native profile.
+- PASS for the separate 11-payload capture archive, fresh extraction, host build/install, six CTests and 840/840 replay in each layout. The current C++ workflow and the separate capture handoff are linked from the README.
+- Pi live remains UNVERIFIED for this update. C02 remains FAIL. [Handoff evidence](reports/handoff/CPP-XYZ-MAIN-HANDOFF.md)
