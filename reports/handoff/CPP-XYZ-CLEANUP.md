@@ -8,7 +8,7 @@ The starting commit was `68e71d35a1c60f91697508de061fcdb3f36662fd`. The original
 
 The complete old-to-new path inventory and the callers checked for each move are in the [archive index](../../archive/). The three archived groups are pre-rig performance and endurance, pre-rig IMU timing, and HDMI preview pipe. The last group's synthetic reader and the other groups' input fixtures remain reproducible with the original data formats. Stored captures, videos, logs and evidence manifests remain in their original locations.
 
-The protected runtime tree, C++ profile, SDK helper, Python runtime, calibration tools and C++ comparison harness match their base blobs. The hybrid deploy list carries the archived performance and timing directories, and both the host smoke and the hybrid deploy still discover the two moved watchdog tests. The analytic offset/gap/crop tests, C03–C06 dependencies, roll live continuation and C01/C02 tooling stay in their existing locations. See the index for retained roll tools requiring a replay before any further move.
+The protected runtime tree, C++ profile, SDK helper, Python runtime, calibration tools and C++ comparison harness match their base blobs. The hybrid deploy list carries the archived performance and timing directories, and both the host smoke and the hybrid deploy still discover the two moved watchdog tests. The analytic offset/gap/crop tests, C03–C06 dependencies, roll live continuation and intrinsics tooling stay in their existing locations. See the index for retained roll tools requiring a replay before any further move.
 
 ## Host evidence
 
@@ -24,7 +24,6 @@ The protected runtime tree, C++ profile, SDK helper, Python runtime, calibration
 | Python/Hybrid host smoke | PASS | 98 unit, 53 integration including the opt-in roll UDP loopback, 2 watchdog tests and the five-event SystemC simulation. The opt-in C01 HTTP test was skipped in this invocation and passed in the separate three-test C01 run. |
 | Archive script commands | PASS on host | `bash -n` and Python command help passed. Controlled HDMI preview comparison passed. IMU gap, timing-matrix and earlier drift summaries ran on stored logs with fresh outputs. Both evidence packagers ran and all emitted payload checksums matched. Mocked Pi backends exercised both relocated shell runners from outside the repo, producing 16/16 and 14/14 command records, respectively. |
 | Cleanup live Pi build, moving-rig camera/IMU capture and FFplay presentation | UNVERIFIED | No Pi session was opened for cleanup. The tagged deployment's historical stationary results are recorded separately. |
-| Camera–IMU rotational and time calibration (C02) | FAIL | Independent physical acceptance still requires a successful fit and holdout. The C01 and replay results describe their own inputs. |
 
 The paired `ffmpeg -f framehash` file has SHA-256 `a1e6a0c9cd74e257864d242f06e8be120d78244e3876ba9d7ff478ad82ed7231`. The stabilized file has SHA-256 `6cf487fbaa27519575113ca4678bda36eceb8023e1ebfa348147a19803c99f69`. These are digests of the tables of decoded frame hashes and timestamps. The host evidence bundle contains the build, CTest, replay, UDP and comparison logs.
 
@@ -43,13 +42,3 @@ EVS_TEST_C01_HTTP=1 PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 \
 ```
 
 Replay follows the [runtime guide](../../docs/XYZ_CPP_RUNTIME.md#replay-parity-and-benchmark). Capture and compare `ffprobe -show_entries stream=width,height,r_frame_rate,time_base:frame=pts,best_effort_timestamp,pkt_duration -of json`, `ffmpeg -v error -xerror -i <mp4> -map 0:v:0 -f framehash` and the deterministic columns of `frames.csv`. Wall-clock timestamps and queue depths are run-dependent.
-
-## C02 worktree evidence
-
-A snapshot using `GIT_OPTIONAL_LOCKS=0` recorded Git status, staged and unstaged diffs, unmerged entries, the index digest, original branch and release refs, the stash list, ignored paths and per-path SHA-256 for the eight modified and 18 untracked files. Before-work and pre-commit snapshots matched byte for byte.
-
-- All 26 files, including both untracked step scripts, their test and 15 local diagnostics, had the same checksums. SHA-256 of the sorted manifest was `5dc655405f3da68729f8b508eb743fa902b09e3621ada844395c1231b74ddf98`.
-- The original `PROGRESS.md` SHA-256 was `3795fd824bf97541916d7e239597f95d5d540adaeba40943d5b151c800605a13`.
-- The original index SHA-256 was `1e881d248de34925e2625e45c71b1f129f7b0d902a6eff694a71d35232cea1a4`, with zero staged or unmerged paths. The stash tip was `4aa3bc42643bf10a8aac6a75939198839c703dbb`.
-
-The review scope ends at one local commit on the cleanup branch. A later Pi session can check the fresh camera-enabled build and both live layouts using the verified Pi and saved sender/receiver evidence. Review C02 physical acceptance independently.

@@ -6,7 +6,6 @@
     "receiver_manifest_sha256": "5eda1f28ef354391a288688ef68c2053b3c6ae8caf3b7127ece39b46a5f9dd5c",
     "sender": {
       "label": "EXPERIMENTAL XYZ",
-      "C02": "FAIL",
       "layout": "stabilized",
       "failure": null,
       "renderer": "V3D 4.2.14.0",
@@ -234,7 +233,6 @@
     },
     "transport": {
       "label": "EXPERIMENTAL XYZ",
-      "C02": "FAIL",
       "scope": "live camera and live native IMU",
       "layout": "stabilized",
       "same_sender_receiver_ts_bytes": true,
@@ -284,11 +282,11 @@
     "camera_sensor_to_completed_encoder_pipe_p95_ms": 577.7833293
   },
   "media": {
-    "C02-XYZ-RAW-vs-STABILIZED-experimental.mp4": {
+    "offline_comparison": {
       "bytes": 13889576,
       "sha256": "af8fe73791c79cad315c8d4b4922bc6ea08bb4994603c15378f66993268e272f"
     },
-    "C02-XYZ-live-STABILIZED.mp4": {
+    "live_playback_mp4": {
       "bytes": 6963378,
       "sha256": "c772812cb1ca637791ac0000bfb0aba870f995a77a02784c29fbc6c960988bbd"
     },

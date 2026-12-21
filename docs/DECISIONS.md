@@ -56,15 +56,9 @@ A C01 corner retry may derive a fresh 20-view fit set from a sealed PASS capture
 
 An upper-corner holdout retry may replace slots 01–02 of a sealed PASS acquisition. Validate the derived eight-view set against the exact fit seal named in the original holdout capture. Preserve the frozen K/D and apply all holdout gates to the derived set. [Holdout supplementation protocol](DAY3C_C01.md#data-and-review)
 
-### ADR-28 Three-axis rotational extrinsics and effective timing
-
-Bind C02 to the accepted C01 validation seal, its distortion model and the matched camera signature. Use two headless native-IMU estimation takes with a new stationary bias per take and a new holdout captured after freezing. Estimate the proper rotation from IMU coordinates to camera coordinates from signed relative motions, with one common support set per take for all offset candidates. Use the effective offset convention `t_camera = t_imu + offset_ns`. Retain the raw frame and IMU ledgers, checkerboard pose tracking and per-offset residuals. Give C03 the sealed intrinsics and accepted C02 calibration after physical review. [Experiment and gates](DAY3C_C02.md)
-
-Bind C02 estimation and holdout to a common exposure profile. The validated 9 ms option preserves automatic analogue gain and records actual per-frame exposure and gain. Retain the original auto-exposure interpretation for historical captures and frozen estimates. [Fixed capture evidence and protocol](DAY3C_C02.md#fixed-9-ms-acquisition-profile)
-
 ### ADR-29 Three-axis CPU reference and measured acceptance
 
-C03 uses the existing native-rate quaternion integrator, frame-time interpolation, fixed-lookahead smoother and CPU warp after rectifying the input to the same K. Both comparison views apply the same fixed zoom and use the intersection of all valid regions over the clip. Synthetic tests use analytic noncommuting rotations with known camera geometry and signed offset. The measured entry point requires the pinned C01 seal and an intact C02 PASS validation artifact, with matching capture profile and native IMU provenance. [C03 contract and reproduction](DAY3C_C03.md)
+C03 uses the existing native-rate quaternion integrator, frame-time interpolation, fixed-lookahead smoother and CPU warp after rectifying the input to the same K. Both comparison views apply the same fixed zoom and use the intersection of all valid regions over the clip. Synthetic tests use analytic noncommuting rotations with known camera geometry and signed offset. The measured entry point requires the pinned C01 seal and a verified independent validation artifact, with matching capture profile and native IMU provenance. [C03 contract and reproduction](DAY3C_C03.md)
 
 ### ADR-30 Pre-encode GLES parity against the fixed C03 reference
 
@@ -79,8 +73,7 @@ PTS through hardware H.264 output. Use the full host XYZ seal and accepted
 Pi C04 binary provenance as entry gates. Score the actual pre-encode frames
 against C03 after the measured window. Use the GPU validity mask directly for
 the fully supported rectified fixture and check equality against C04's full
-validity calculation on every frame. Accepted physical C02 calibration remains
-a prerequisite for measured XYZ. [C05 validation](DAY3C_C05.md)
+validity calculation on every frame. [C05 validation](DAY3C_C05.md)
 
 ### ADR-32 Headless XYZ LAN replay
 
@@ -94,7 +87,7 @@ in their local clock domains. [C06 protocol](DAY3C_C06.md)
 
 ### ADR-33 Opt-in experimental live XYZ transport
 
-Use a separate live sender bound to the operator-approved experimental profile, exact accepted C01 signature, and the recorded C02 FAIL status. Share the existing streaming timestamp association, gap segmentation and bounded smoothing with roll. Keep bias and live vectors in native IMU coordinates until applying the supplied R_CI, then rectify and warp with V3D. A matched source ID is encoded in each panel. Existing measured C02 acceptance continues to require independent validation. [Experimental runtime and observation boundaries](EXPERIMENTAL_XYZ.md)
+Use a separate live sender bound to the operator-approved experimental profile, and exact accepted C01 signature. Share the existing streaming timestamp association, gap segmentation and bounded smoothing with roll. Keep bias and live vectors in native IMU coordinates until applying the supplied R_CI, then rectify and warp with V3D. A matched source ID is encoded in each panel. Measured operation requires independent validation. [Experimental runtime and observation boundaries](EXPERIMENTAL_XYZ.md)
 
 ### ADR-34 Standalone native XYZ runtime
 

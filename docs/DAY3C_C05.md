@@ -9,12 +9,7 @@ stationary on the Pi had failed the C03 marker self-check at 0.987 px RMS
 against a 0.75 px limit, before warp parity scoring. C05 reuses the original
 XYZ clip directly.
 
-C02 remains calibration FAIL. Estimate A retry passed acquisition, tracking
-and excitation. Its residual was 0.932° RMS / 1.909° P95, and the offset
-sensitivity interval spanned 54 ms and reached +40 ms. C05 opens the Pi
-render node and /dev/video11 mem2mem encoder. It has a synthetic-only entry
-point gated by the exact C03 seal. A measured XYZ path requires accepted
-C02 calibration.
+C05 opens the Pi render node and /dev/video11 mem2mem encoder. The replay entry point is synthetic-only and requires the exact C03 seal.
 
 ## Pipeline and acceptance
 

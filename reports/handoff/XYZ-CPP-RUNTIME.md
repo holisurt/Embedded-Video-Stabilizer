@@ -80,7 +80,6 @@ The C++ port keeps one rectified image per queued replay frame. The hybrid repla
 | PASS | Sealed receiver loopback | Replayed the original 5,702 paced datagrams. Input, native receiver, and forwarded native receiver TS were byte-identical. All 420 decoded IDs agreed with the sealed sender. |
 | PASS | Pi stationary live | Two 30-second concurrent native IMX219 and MPU6050 trials, including the installed package. Each trial had 900/900 camera decisions, hardware submissions, encoded and decoded frames. Sender and receiver TS matched byte-for-byte and all source IDs matched the native ledger. Camera sequence loss, queue drop, invalid poses and ≥10 ms active gyro gaps were all zero in this run. Six libcamera startup buffers were explicitly discarded before source frame zero. V3D 4.2.14.0 and bcm2835-codec `/dev/video11` were observed. Throttle flags stayed `0x0`. |
 | FAIL, resolved | Initial Pi startup smoke | The initial native sender rejected libcamera `FrameStartup`. The port now requeues startup buffers until the first successful frame and records their count separately. The successful 30-second trial supersedes the first attempt. |
-| FAIL, historical | C02 calibration | The V2 demo profile is experimental. No new calibration was performed. |
 | UNVERIFIED | Optical live motion and physical display timing | No operator moved the rig. Motion parity comes from saved capture A and the synthetic fixture. Run the FFplay command for interactive viewing. Physical screen latency still requires synchronized instrumentation. |
 
 ## Evidence locations

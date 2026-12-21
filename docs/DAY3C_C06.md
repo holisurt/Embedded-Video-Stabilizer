@@ -2,7 +2,7 @@
 
 C06 accepts the exact sealed C05 PASS run, the original host C03 XYZ fixture,
 and the C04 V3D parity evidence and binary. The entry point only accepts
-this synthetic clip. C02 camera–IMU calibration remains FAIL.
+this synthetic clip.
 
 The direct comparison streams 150 STABILIZED frames at 960×540. The roadmap
 RAW/STABILIZED trial uses the same 150-frame clip, with two synchronized

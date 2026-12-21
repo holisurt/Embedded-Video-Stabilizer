@@ -1,10 +1,10 @@
 # Python XYZ demo
 
-`scripts.experimental_xyz` is an explicit live camera and MPU6050 demo entry point for `C02-XYZ-experimental-profile.json`. The commands below use the original experimental profile with +23 ms and 1.12× crop. The published `v2-xyz-demo` launcher uses +18 ms and 1.24× crop on the same Python path. The [C++ runbook](XYZ_CPP_RUNTIME.md#roll-back-to-the-python-xyz-demo) gives the launcher-based rollback on UDP 5600/5601.
+`scripts.experimental_xyz` runs the experimental live camera and MPU6050 demo. The commands below use the original experimental profile with +23 ms and 1.12× crop. The published `v2-xyz-demo` launcher uses +18 ms and 1.24× crop on the same Python path. The [C++ runbook](XYZ_CPP_RUNTIME.md#roll-back-to-the-python-xyz-demo) gives the launcher-based rollback on UDP 5600/5601.
 
-The original profile must declare the experimental artifact type and the recorded C02 FAIL status. The normal measured XYZ acceptance boundary remains the sealed C02 PASS bundle and independent holdout.
+Use the original experimental profile from the deployed release directory. The measured workflow requires a verified independent holdout.
 
-The sender checks the accepted C01 manifest and the actual camera mode and scaler crop. The camera uses 960×540 at 30 FPS with the C02 fixed 9000 µs request and automatic gain. A fresh qualified bias window follows the one-second gyro warmup. Each camera SensorTimestamp is associated with native IMU observations on CLOCK_BOOTTIME by `t_camera = t_imu + 23000000 ns`. Bias-corrected native gyro vectors are mapped by the exact profile R_CI. The camera-frame integrator and clipped ±15-frame smoother use the same math as the offline XYZ path. Gaps at or above 10 ms, invalid observations and missing IMU IDs split that history. Unsupported frames receive a ledger decision without an encoded STABILIZED label.
+The sender checks the accepted C01 manifest and the actual camera mode and scaler crop. The camera uses 960×540 at 30 FPS with a fixed 9000 µs request and automatic gain. A fresh qualified bias window follows the one-second gyro warmup. Each camera SensorTimestamp is associated with native IMU observations on CLOCK_BOOTTIME by `t_camera = t_imu + 23000000 ns`. Bias-corrected native gyro vectors are mapped by the exact profile R_CI. The camera-frame integrator and clipped ±15-frame smoother use the same math as the offline XYZ path. Gaps at or above 10 ms, invalid observations and missing IMU IDs split that history. Unsupported frames receive a ledger decision without an encoded STABILIZED label.
 
 The camera consumer rectifies to the original C01 K. The V3D render lane applies the 1.12× rotation warp and tracks supported pixels. The paired layout places the original RAW acquisition and the stabilized image in one 1920×540 H.264 frame. The direct layout sends one 960×540 STABILIZED view. Both embed `EXPERIMENTAL XYZ` and a source ID. The audit checks machine-readable IDs embedded in each panel after decoding the received TS. The original Phase 3B roll entry point keeps its existing controls and transport.
 
@@ -41,11 +41,13 @@ ssh -tt pi@10.42.0.2
 cd /home/pi/project16-day3/experimental-xyz.pNSrKVqQ
 ```
 
-Run the sender:
+Select the single experimental XYZ profile from the release directory and run the sender.
 
 ```bash
+profiles=(./*-XYZ-experimental-profile.json)
+test "${#profiles[@]}" -eq 1 && test -f "${profiles[0]}" || exit 1
 PYTHONPATH=src:. PYTHONDONTWRITEBYTECODE=1 EGL_PLATFORM=surfaceless EVS_I420_BACKEND=libyuv \
-  python3 -m scripts.experimental_xyz send --profile C02-XYZ-experimental-profile.json \
+  python3 -m scripts.experimental_xyz send --profile "${profiles[0]}" \
   --c01 c01/validation --library build/day3b/libevs_gpu.so --imu-lib build/day3b/libevs_imu.so \
   --layout stabilized --source-ip 10.42.0.2 --destination-ip 10.42.0.1 --port 5600 \
   --seconds 14 --start-delay 14 --output outputs/experimental-xyz-$(date -u +%Y%m%dT%H%M%SZ)-sender

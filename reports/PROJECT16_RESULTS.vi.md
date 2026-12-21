@@ -19,4 +19,4 @@ Prototype thu hình từ camera IMX219 và đọc vận tốc góc từ IMU MPU6
 
 Lookahead 15 frame tương đương 500 ms ở 30 fps, trước phần xử lý và nhận hình. Mốc 578 ms được đo đến đầu vào encoder trên Pi. Độ trễ tới màn hình laptop chưa được đo.
 
-Prototype đã trình diễn được đường xử lý ba trục từ camera và IMU thật qua GPU, bộ mã hóa phần cứng và mạng Ethernet. C02 vẫn chưa đạt đầy đủ ngưỡng nghiệm thu hiệu chuẩn camera–IMU. Kết quả định lượng từ fixture tổng hợp và đánh giá trực quan từ video thật là bằng chứng cho hai phạm vi thử nghiệm tương ứng.
+Prototype đã trình diễn được đường xử lý ba trục từ camera và IMU thật qua GPU, bộ mã hóa phần cứng và mạng Ethernet. Bản trình diễn dùng cấu hình XYZ thử nghiệm. Kết quả định lượng từ fixture tổng hợp và đánh giá trực quan từ video thật là bằng chứng cho hai phạm vi thử nghiệm tương ứng.

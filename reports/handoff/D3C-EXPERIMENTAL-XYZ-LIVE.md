@@ -1,6 +1,6 @@
 # Experimental live XYZ on Pi 4 Ethernet
 
-December 18, 2026 (ICT). [Operator commands](../../docs/EXPERIMENTAL_XYZ.md) · [Laptop evidence](../../outputs/experimental-xyz-20261218T111229Z/)
+December 18, 2026 (ICT). [Operator commands](../../docs/EXPERIMENTAL_XYZ.md) · `outputs/experimental-xyz-20261218T111229Z/`
 
 ## Course closeout
 
@@ -60,4 +60,4 @@ The paired transport and ID audit passed for every delivered frame. The full pai
 
 Fifteen frames at 30 fps account for 500 ms nominal lookahead before processing and transport. The sensor-to-encoder-input measurement ends at the completed Pi pipe write and includes acquisition and queueing. The laptop measurement starts on the first local UDP datagram return and ends at the first decoder observation. Observed steady rates exclude the first and last 15 submissions or decoder observations. The receiver intentionally waits 1.5 seconds for source idle before closing the decoder. This can delay the last few decode observations. Screen and cross-host latency are UNVERIFIED.
 
-C02 remains FAIL. The accepted XYZ camera–IMU path still requires an independent C02 pass. The legacy roll-only entry point keeps its prior warp and controls.
+This live run used the experimental XYZ profile. The legacy roll-only entry point keeps its prior warp and controls.

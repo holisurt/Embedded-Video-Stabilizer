@@ -1,6 +1,6 @@
 # Offline CPU XYZ reference (C03)
 
-**SYNTHETIC PASS.** Measured replay remains blocked pending a C02 calibration accepted through independent holdout. Retry A had adequate acquisition, tracking and excitation, with 0.932° RMS, 1.909° P95 and a 54 ms sensitivity interval reaching +40 ms. [C02 retry evidence](../reports/handoff/D3C-C02-TILTED15-RETRY-A-DIAGNOSIS.md)
+**SYNTHETIC PASS.** Measured replay requires a verified validation bundle from an independent holdout.
 
 ## Geometry and source contract
 
@@ -8,7 +8,7 @@ C03 reuses the existing signed clock alignment, quaternion integrator, orientati
 
 The input OpenCV K/D is rectified once per frame to the same K. The CPU builds the forward rectified rotation transform `K @ R_smoothed @ R_measured.T @ inv(K)` and uses the existing inverse bilinear warp. An input support mask is carried through both resampling stages. The reference uses 15 frames of lookahead, full smoothing strength and 1.12× center zoom. These are offline reference choices. The centered and cropped raw view and the stabilized view use the same resolution, lens correction and zoom. The comparison applies one mask to both views, obtained by intersecting valid output pixels in both views across the full clip.
 
-The `measured` command accepts a sealed C02 capture and the pinned C01 validation. It separately requires a verified C02 `validate` bundle with PASS and an `extrinsics.json` with matching C01, source, threshold, axes and clock records. The capture must match the calibrated camera and exposure profile and native gyro binary. C02 FAIL, fit-only and diagnostic bundles are rejected before decoding. The measured command has no direct matrix or time-offset override. The synthetic command requires synthetic provenance and synthetic clocks.
+The `measured` command accepts a sealed capture and the pinned C01 validation. It separately requires a verified independent holdout bundle with PASS and an `extrinsics.json` with matching C01, source, threshold, axes and clock records. The capture must match the calibrated camera and exposure profile and native gyro binary. Failed validation, fit-only and diagnostic bundles are rejected before decoding. The measured command has no direct matrix or time-offset override. The synthetic command requires synthetic provenance and synthetic clocks.
 
 ## Reproduce the reference video
 

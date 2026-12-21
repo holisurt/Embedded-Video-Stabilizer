@@ -1,6 +1,6 @@
 # C++ XYZ runtime
 
-`xyz_stabilizer` is a C++ executable for replay, live capture and MPEG-TS reception. Build from the checkout you intend to run. The paired crop reference is tag `cpp-xyz-paired-crop` at `68e71d35a1c60f91697508de061fcdb3f36662fd`. The older `Project16-XYZ-Cpp-Runtime.tar.gz` identifies `0f6f1be0e02f981f79fddc482768ac6486400217` in `SOURCE-REVISION.txt`, before the paired crop and gap transition changes. The profile comes from the published Python XYZ launcher. C01 supplies the intrinsic parameters. C02 remains **FAIL**.
+`xyz_stabilizer` is a C++ executable for replay, live capture and MPEG-TS reception. Build from the checkout you intend to run. The paired crop reference is tag `cpp-xyz-paired-crop` at `68e71d35a1c60f91697508de061fcdb3f36662fd`. The older `Project16-XYZ-Cpp-Runtime.tar.gz` identifies `0f6f1be0e02f981f79fddc482768ac6486400217` in `SOURCE-REVISION.txt`, before the paired crop and gap transition changes. The profile comes from the published Python XYZ launcher. C01 supplies the intrinsic parameters. This is an experimental demo profile. Published C++ results cover sealed replay and stationary Pi Ethernet trials. Live presentation with a moving rig remains unverified.
 
 ## Prepare the release inputs
 
