@@ -1,4 +1,4 @@
-# Phase 3C C02 rotational camera–IMU calibration
+# Camera–IMU calibration (C02)
 
 **SOFTWARE READY — OPERATOR EXPERIMENT REQUIRED.** C02 calibrates the rigid 0° Prototype V1 at 960×540 and 30 FPS. C03 is the first consumer of an accepted physical C02 result.
 

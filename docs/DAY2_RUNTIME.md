@@ -1,8 +1,8 @@
-# Day 2 hybrid runtime and deployment
+# Hybrid runtime and deployment
 
 ## Build and deployment
 
-Apply a profile as a TOML overlay for Day 1 commands or use `hybrid --profile` for Day 2. Defaults are 640×360 at 1 Mbps, 960×540 at 2 Mbps and 1280×720 at 4 Mbps, all at 30 FPS. The gyro and orientation defaults remain 200 Hz, 15 future frames, strength 0.5, zoom 1.15 and capacity 24. Live rotation is 180° by default. Synthetic intrinsics are generated for the exact resolution. A change of physical camera resolution or sensor crop requires its own measured intrinsics or a documented scaling transform.
+Apply a profile as a TOML overlay for offline commands or select a named profile with `hybrid --profile`. Defaults are 640×360 at 1 Mbps, 960×540 at 2 Mbps and 1280×720 at 4 Mbps, all at 30 FPS. The gyro and orientation defaults remain 200 Hz, 15 future frames, strength 0.5, zoom 1.15 and capacity 24. Live rotation is 180° by default. Synthetic intrinsics are generated for the exact resolution. A change of physical camera resolution or sensor crop requires its own measured intrinsics or a documented scaling transform.
 
 Use the confirmed SSH account and host key. Check the local Git status, then deploy a reviewed committed archive into a fresh `~/project16-day2/run.*` directory. The scoped archive omits device evidence and generated files. The deployment script verifies the board string, captures inventory, checks dependencies and builds/tests on the Pi. It records the archived revision in `outputs/source-revision.txt`.
 

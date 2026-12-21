@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Compare acquisition stages serially, preserving every command exit status.
 set -euo pipefail
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.."
 export PYTHONPATH=src EVS_IMU_TIMING=1 EVS_I420_BACKEND=libyuv
 root=${1:?Use a fresh output directory}
 seconds=${2:-20}

@@ -35,6 +35,6 @@ Use `$evs-hardware-validation`, `$evs-algorithm-validation`, `$evs-performance-b
 
 After context loss, use the task ID, Git state, current test matrix and last handoff to reconstruct what is confirmed and what remains pending. Re-run the smallest relevant verification before relying on a previous result.
 
-## Native Day 2 path
+## Native GPU library for the hybrid runtime
 
 Use [Day 2 runtime](DAY2_RUNTIME.md) for the CMake build, CTest, strict SSH deployment and resolution matrix. C++ deployment is rebuilt on the Pi from the reviewed archive. SystemC remains an independent host model. For local tests enable the actual EGL bridge with `EVS_NATIVE_LIBRARY=build/day2/libevs_gpu.so`; Pi bridge tests require V3D.

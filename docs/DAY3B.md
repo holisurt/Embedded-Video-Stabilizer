@@ -1,4 +1,4 @@
-# Phase 3B experimental streaming roll protocol
+# Streaming roll-only demo
 
 The accepted Phase 3A Prototype V1 checkpoint is `32e461dadf80f04113a6762410953aae4955c584`. The Technical Lead accepted 43.304742% rotation RMS reduction on the independent 540p30 recording. The accepted orientation is 0°, with a 1920×1080 10-bit sensor mode and scaler crop (688, 700, 1920, 1080). The provisional signed axis is `[-0.004940895362224063, 0.9907106331189315, -0.13589712645272145]` in IMU coordinates and the effective offset is −1,000,000 ns. The near-peak range is [−15,000,000, 13,000,000] ns, absolute correlation is 0.9974478355 and dominant-axis energy fraction is 0.9754835406. Keep the mount fixed and the fan off. Revisit physical calibration after evidence of a configuration change or a failed calibration gate.
 

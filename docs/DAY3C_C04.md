@@ -1,4 +1,4 @@
-# Phase 3C C04 offline warp parity
+# Offline CPU/GLES warp parity (C04)
 
 ## Acceptance criteria declared before evaluating C04
 

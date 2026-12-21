@@ -1,67 +1,115 @@
-# Embedded Video Stabilizer
+# Project 16 · Embedded Video Stabilizer
 
-Project 16 for Embedded Multimedia Systems at Hanoi University of Science and Technology, semester 20261. Ha Trung Dung, Pham Huy Hoang and Ha Duyen Hung are building a handheld video stabilizer using timestamped gyroscope data.
+## C++ XYZ runtime
 
-The assignment handoff calls for a Raspberry Pi 4 or 5, camera, IMU, OpenGL ES warping, hardware H.264 encoding and camera–IMU timestamp synchronization. The team also needs a calibration tool, an evaluation report, UML and SystemC models, and a rigid camera–IMU rig. The original assignment PDF remains unverified.
+`native/xyz/` contains `xyz_stabilizer` for three-axis replay, live send on Raspberry Pi 4 and UDP receive on the laptop. The paired crop reference is tag `cpp-xyz-paired-crop` at `68e71d3`. The older `Project16-XYZ-Cpp-Runtime.tar.gz` contains `0f6f1be`, before the paired crop and gap transition changes. Build the binary from Git.
 
-The three-layer design acquires camera frames and gyro samples, aligns their timestamps and smooths the orientation trajectory, then warps frames and encodes the stabilized video. OpenCV is the offline reference. The Pi target uses EGL/OpenGL ES and a verified path from processed frames to the hardware encoder.
+### Clone, get C01 and build on Linux
 
-## Project 16 final demo
-
-The experimental live XYZ demo runs on a Pi 4 with real camera and IMU input, V3D warping and hardware H.264 over Ethernet. The primary live layout is STABILIZED. The recorded final motion trial delivered all 416 sent frames from a 420-frame camera acquisition. The earlier cadence trial delivered 420/420 at 30.11 fps at the laptop. C02 remains FAIL.
-
-[Download the course ZIP and Pi source archive](https://github.com/holisurt/Embedded-Video-Stabilizer/releases/tag/project16-demo-20261218) · [Three-terminal runbook](docs/EXPERIMENTAL_XYZ.md) · [Vietnamese results](reports/PROJECT16_RESULTS.vi.md) · [Evidence and checksums](reports/evidence/project16-demo/README.md)
-
-## Day 1 offline reference
-
-The host reference loads synchronized gyro and frame metadata, integrates native-rate orientation, smooths it with bounded lookahead and warps the decoded frames with OpenCV. The deterministic demo verifies stationary, shake and deliberate-motion scenarios. It uses software MPEG-4 Part 2 in MP4 containers. [Day 1 evidence](reports/handoff/D1-CORE-003.md)
-
-Run from the repository root with Python 3.11+ and installed NumPy/OpenCV (FFmpeg backend). The host smoke checks also use a C++17 compiler and SystemC through pkg-config.
+Use an account with access to the private project. Run the following in Bash. On Debian-family hosts with packaged OpenCV 4 and OpenSSL 3, the package command is for machines that need these dependencies. The runbook covers reuse of a compatible local SDK. [Build options](docs/XYZ_CPP_RUNTIME.md#build)
 
 ```bash
-./scripts/check_host.sh
-./scripts/smoke_test_host.sh
-./scripts/reproduce_day1.sh run-01
+git clone git@github.com:holisurt/Embedded-Video-Stabilizer.git
+cd Embedded-Video-Stabilizer
+# Use the checked-out source, or pin the published reference:
+# git switch --detach cpp-xyz-paired-crop
+sudo apt-get install build-essential cmake pkg-config git gh ffmpeg \
+  libopencv-dev libjson-c-dev libssl-dev libegl-dev libgles-dev
+gh auth status
+
+art="$HOME/Project16-xyz-cpp"
+mkdir -p "$art"
+inputs=$(mktemp -d "$art/c01-release.XXXXXX")
+gh release download project16-demo-20261218 --repo holisurt/Embedded-Video-Stabilizer \
+  --pattern experimental-xyz-bounded.tar --dir "$inputs"
+(
+  set -e
+  cd "$inputs"
+  printf '%s  experimental-xyz-bounded.tar\n' 04d643e231f9dec8c07ea907cf3ae5b5b7db696952af86515d9fdbc0dfcd5d56 |
+    sha256sum -c -
+  tar -xf experimental-xyz-bounded.tar ./c01/validation
+  cd c01/validation
+  printf '%s  SHA256SUMS\n' 08e19081a14d79c163b6ec89228cc6ff90f161ff9b02ed99dda12e799c432c5f |
+    sha256sum -c -
+  sha256sum --strict -c SHA256SUMS
+) || exit 1
+c01="$inputs/c01/validation"
+
+cmake -S native -B "$art/build-host" -DCMAKE_BUILD_TYPE=Release \
+  -DEVS_BUILD_XYZ=ON -DEVS_TEST_SHADER_FAILURE=ON
+cmake --build "$art/build-host" -j4
+EGL_PLATFORM=surfaceless LIBGL_ALWAYS_SOFTWARE=1 \
+  ctest --test-dir "$art/build-host" --output-on-failure
+cmake --install "$art/build-host" --prefix "$art/dist-host"
 ```
 
-Choose a fresh run ID for each full demo. Raw clips and timing, gyro, calibration and truth data go to `data/day1-run-01/{stationary,shake,deliberate}/`. Stabilized clips, pose and mask summaries, comparison images and metrics go to `outputs/day1-run-01/{stationary,shake,deliberate}/`. Both trees are ignored by Git. Comparison images place the crop-matched raw frame on the left and its stabilized counterpart on the right. Valid-mask images use white for sampled source coverage and black for invalid regions.
+### Replay a sealed capture
 
-Individual steps use the same default 720p30 profile:
+Obtain the separate `capture-v2-retry` bundle from the project handoff and place it under `$art`. It contains the raw MP4, camera and IMU ledgers, capture bias and `SHA256SUMS`. [Inputs and checksums](docs/XYZ_CPP_RUNTIME.md#prepare-the-release-inputs)
 
 ```bash
-export PYTHONPATH="$PWD/src"
-python3 -m embedded_video_stabilizer.offline generate data/example-shake --scenario shake --seed 16 --seconds 5
-python3 -m embedded_video_stabilizer.offline --overlay configs/offline.toml stabilize data/example-shake outputs/example-shake
-python3 -m embedded_video_stabilizer.offline evaluate data/example-shake outputs/example-shake --check
+capture="$art/capture-v2-retry"
+(
+  set -e
+  cd "$capture"
+  printf '%s  SHA256SUMS\n' 29cde15ddfd658757dc3fa5c88babd110d67c39476e6f2410e24e606123cf4ad |
+    sha256sum -c -
+  sha256sum --strict -c SHA256SUMS
+) || exit 1
+run=$(mktemp -d "$art/replay.XXXXXX")
+"$art/dist-host/bin/xyz_stabilizer" replay \
+  --video "$capture/raw.mp4" --frames "$capture/frames.csv" \
+  --imu "$capture/imu.csv" --capture "$capture/capture.json" \
+  --profile "$PWD/configs/xyz-demo.json" --c01 "$c01" \
+  --layout paired --output "$run/paired"
+ffplay "$run/paired/stabilized.mp4"
 ```
 
-The default offline profile can replay measured data when the dataset declares synchronized same-motion capture and provides matching measured calibration and rectified frames. The `offline.toml` overlay requires synthetic data. The evaluation command uses the synthetic ground truth. Use `--check` for the documented 150-frame workload and omit it to inspect custom clips. [Data contracts](docs/ARCHITECTURE.md) · [Acceptance gates](docs/TESTING.md)
+Use `--layout stabilized --output "$run/stabilized"` for a single 960×540 panel. Paired produces 1920×540 with crop-matched RAW and STABILIZED panels. Each output directory contains `stabilized.mp4` and the source frame ledger `frames.csv`.
 
-The Pi, camera, selected MPU6050, EGL/GLES context and standalone H.264 encoder have component evidence. The ordered bracket is pending. Day 2 hardware component integration can start while real calibration and real-quality evaluation wait for the rig. [Hardware evidence](docs/HARDWARE.md)
+### Live on Raspberry Pi 4
 
-## Day 2 pre-rig integration
+Prepare the Pi with the same checked-out source and C01 bundle. The runbook gives the staging commands and native camera build with `XYZ_WITH_CAMERA=ON`. This example uses laptop Ethernet `10.42.0.1` and Pi `10.42.0.2`. Open all three terminals before starting. [Pi build](docs/XYZ_CPP_RUNTIME.md#build-on-raspberry-pi-4) · [Live runbook](docs/XYZ_CPP_RUNTIME.md#live-receiver-and-sender)
 
-The hybrid implementation retains Python for timing, orientation and orchestration, and uses a C++17 EGL/GLES shared library with a GLSL homography shader. Hardware modes use diagnostic warps or bypass. Resolution profiles are 360p30, 540p30 and 720p30.
+1. Laptop receiver. Wait for `READY`. It saves the stream at the printed path and forwards a copy to loopback.
 
-The Pi passed the three 30-second headless profiles and a 120-second 720p30 diagnostic with all 3600 frames decoded. Use 720p30 for the validated headless demo. [Day 2 runtime](docs/DAY2_RUNTIME.md) · [Pre-rig handoff](reports/handoff/D2-CLOSE-001.md)
+   ```bash
+   art="$HOME/Project16-xyz-cpp"
+   rx=$(mktemp -d "$art/live.XXXXXX")
+   printf 'Recording to %s\n' "$rx/receiver/received.ts"
+   "$art/dist-host/bin/xyz_stabilizer" receive --bind-ip 10.42.0.1 \
+     --source-ip 10.42.0.2 --port 5610 --preview-port 5611 --startup-ms 120000 \
+     --output "$rx/receiver"
+   ```
 
-## Day 2+ reliability
+2. Laptop viewer. FFplay listens on UDP loopback port 5611.
 
-[Day 2+ commands](docs/DAY2X.md) reproduce the source audit, analytic replay suite, optional libyuv conversion and supervised Pi tests. The Balanced motion settings and the pre-rig calibration guard are preserved.
+   ```bash
+   ffplay -hide_banner -loglevel warning -flags low_delay -probesize 32768 \
+     -analyzeduration 100000 -sync ext 'udp://127.0.0.1:5611?fifo_size=4096&overrun_nonfatal=1'
+   ```
 
-## Phase 3B live roll and HDMI · PASS
+3. Pi sender. With the Pi terminal open in the staged build, send to laptop UDP port 5610. Hold the rig still at `BIAS_STATIONARY`. Begin motion after `CAMERA_STARTED`.
 
-The project owner accepted the Raspberry Pi 4 Experimental Live Roll demo at 540p30. The final HDMI workload ran at 30.0127 FPS, wrote all 600 preview frames to the FFplay pipe with zero drops, and reduced roll RMS by 65.0007%. The native IMU offset was −3 ms and the maximum IMU interval was 9.320 ms. Mean sensor-to-pipe latency was 579.36 ms. [Final handoff](reports/handoff/D3B-CLOSE-001.md) · [Compact evidence](reports/evidence/phase3b/)
+   ```bash
+   cd "$HOME/project16-xyz-cpp-crop"
+   tx=$(mktemp -d "$PWD/live.XXXXXX")
+   EGL_PLATFORM=surfaceless dist/bin/xyz_stabilizer send \
+     --profile source/configs/xyz-demo.json --c01 c01 --seconds 30 --layout paired \
+     --source-ip 10.42.0.2 --destination-ip 10.42.0.1 --port 5610 --output "$tx/sender"
+   ```
 
-Phase 3B covers roll only. Feature displacement RMS increased by 24.94%, the final stationary phase was imperfect, and physical display latency was unmeasured. The final demo figures are owner-reported. The compact evidence preserves the manifest references for the verified headless runs and original failed HDMI preview.
+Use `--layout stabilized` for the single-panel live view. The receiver writes `received.ts` even if the viewer is closed. The Pi writes `$tx/sender/sent.ts` and the sender ledger. The demo uses an experimental rig-specific profile with sealed C01 intrinsics. Camera–IMU extrinsics and timing acceptance (C02) remain **FAIL**. [Camera–IMU calibration](docs/DAY3C_C02.md)
 
-## Repository guide
+## Other workflows
 
-| Path | Contents |
+| Workflow | Entry points and instructions |
 | --- | --- |
-| [CONTEXT.md](CONTEXT.md), [ROADMAP.md](ROADMAP.md), [PROGRESS.md](PROGRESS.md) | Project baseline, milestones and current evidence |
-| [docs/](docs/) | Requirements, architecture, hardware, testing and development |
-| `src/`, `configs/`, `tests/` | Python package, profiles and reproducible host tests |
-| `model/`, `benchmarks/` | Timing model, UML workspace and evaluation guidance |
-| `scripts/`, `reports/` | Environment probes and academic handoffs |
-| `data/`, `outputs/` | Local recordings and generated evidence, ignored by Git |
+| Python XYZ demo and rollback | [Runbook](docs/EXPERIMENTAL_XYZ.md), [release evidence](reports/evidence/project16-demo/), UDP 5600/5611 |
+| Hybrid runtime | [Build and deployment](docs/DAY2_RUNTIME.md), `python3 -m embedded_video_stabilizer.hybrid` |
+| Roll-only demo | [Live](docs/DAY3B_LIVE.md), [offline and setup](docs/DAY3_ROLL.md) |
+| Camera–IMU calibration | [C01 intrinsics](docs/DAY3C_C01.md), [C02 extrinsics and time offset](docs/DAY3C_C02.md) |
+| Offline reference and tests | `./scripts/check_host.sh`, `./scripts/smoke_test_host.sh`, `./scripts/reproduce_day1.sh run-01` |
+| Historical experiments | [Archive and file locations](archive/) |
+
+`native/` also holds the shared IMU, GPU ABI and GLSL shader. `src/` holds the Python baseline, `configs/` the profiles, `tests/xyz/` the C++ parity and ID checks and `reports/` the engineering evidence. `data/`, `outputs/`, builds and downloaded assets are local. [Architecture](docs/ARCHITECTURE.md) · [Project progress](PROGRESS.md) · [Development](docs/DEVELOPMENT.md)

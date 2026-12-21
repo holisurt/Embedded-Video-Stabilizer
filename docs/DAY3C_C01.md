@@ -1,4 +1,4 @@
-# Phase 3C C01 camera intrinsics
+# Camera intrinsics and holdout (C01)
 
 **SOFTWARE READY — OPERATOR EXPERIMENT REQUIRED.** The physical target is the Prototype V1 at the accepted 0° orientation. The 540p30 preview and its 15-frame lookahead, 0.85 strength and 1.15× crop are the downstream baseline. C01 measures the native camera stream before stabilization and cropping. The camera-to-IMU rotation, effective timing offset, gyro bias qualification and downstream rectification are separate work.
 

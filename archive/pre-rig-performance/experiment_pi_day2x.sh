@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Paired 720p trials on the same synthetic dataset; neither candidate is implicit.
 set -euo pipefail
-root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd)
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")/../.." && pwd)
 cd -- "$root"
 dataset=${1:?Pass the existing Pi five-second 720p synthetic dataset}
 target=${2:?Pass a fresh ignored output directory}
@@ -29,7 +29,7 @@ record() {
     fi
     printf '%s,%s\n' "$name" "$code" >> "$target/attempts.csv"
 }
-record pbo-ring python3 scripts/probe_day2x_readback.py build/day2-pbo/libevs_gpu.so "$target/pbo-ring.json"
+record pbo-ring python3 archive/pre-rig-performance/probe_day2x_readback.py build/day2-pbo/libevs_gpu.so "$target/pbo-ring.json"
 
 run() {
     local library=$1 converter=$2 tag=$3

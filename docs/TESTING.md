@@ -74,7 +74,7 @@ On the Pi, 24 CPU/GPU cases passed with 100% mask agreement, exact identity and 
 
 ## Day 2+ regression and reliability
 
-Run the commands in [Day 2+ reproduction](DAY2X.md) with fresh output paths. Native Release CTest passed three checks on the host and Pi, including isolated shader and framebuffer initialization failure modes. The full host ASan, UBSan and LeakSanitizer run passed the same three checks outside the tracing sandbox. The three Day 1 replay acceptance gates and the host SystemC smoke also passed. The H.264 verification regression uses an independent seven-frame clip to exercise strict decode count, incorrect expected count and incorrect FPS.
+Run the commands in [Pre-rig experiments](../archive/pre-rig-performance/) with fresh output paths. Native Release CTest passed three checks on the host and Pi, including isolated shader and framebuffer initialization failure modes. The full host ASan, UBSan and LeakSanitizer run passed the same three checks outside the tracing sandbox. The three Day 1 replay acceptance gates and the host SystemC smoke also passed. The H.264 verification regression uses an independent seven-frame clip to exercise strict decode count, incorrect expected count and incorrect FPS.
 
 The Pi short reliability suite passed ten controlled starts and stops across the three resolutions. Startup and active-run interrupts produced zero and 57 verified frames respectively. Eight normal runs decoded 60 frames each. The overload case accounted for 120 input frames as 63 decoded and 57 dropped at the intentional queue overflow. Encoder, IMU and storage fault tests run without disconnecting hardware or consuming the Pi's free space.
 

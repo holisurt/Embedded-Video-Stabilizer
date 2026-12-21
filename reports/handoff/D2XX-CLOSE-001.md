@@ -72,14 +72,14 @@ The sanitized `outputs/day2xx/day2xx_imu_timing_evidence.tar.gz` includes the or
 ```bash
 ./scripts/deploy_pi_day2.sh pi@raspberrypi.local --local-sdk
 # In the printed Pi deployment directory:
-./scripts/benchmark_pi_imu_timing.sh outputs/d2xx-matrix-fresh 25
+./archive/imu-timing/benchmark_pi_imu_timing.sh outputs/d2xx-matrix-fresh 25
 export PYTHONPATH=src EVS_IMU_TIMING=1 EVS_I420_BACKEND=libyuv
-python3 scripts/reliability_pi_day2x.py sustain outputs/d2xx-sustain-fresh --seconds 900
-python3 scripts/audit_imu_gaps.py outputs/d2xx-sustain-fresh/live720 outputs/d2xx-gap-audit \
+python3 archive/pre-rig-performance/reliability_pi_day2x.py sustain outputs/d2xx-sustain-fresh --seconds 900
+python3 archive/imu-timing/audit_imu_gaps.py outputs/d2xx-sustain-fresh/live720 outputs/d2xx-gap-audit \
     --watchdog outputs/d2xx-sustain-fresh/watchdog.csv
-python3 scripts/summarize_pi_imu_timing.py outputs/d2xx-matrix-fresh outputs/d2xx-distributions
+python3 archive/imu-timing/summarize_pi_imu_timing.py outputs/d2xx-matrix-fresh outputs/d2xx-distributions
 ```
 
 The calibrated live guard remains in force. HDMI is SKIPPED. Mounting, real motion-based timing, measured extrinsics and physical stabilization are BLOCKED.
 
-Run the same matrix command at `5c9a6bd` to reproduce the isolated-process comparison. At the retained revision it compares inline and batched CSV recording. `EVS_IMU_CSV=inline` selects the baseline recorder for a single live command. The measured fault cases, including no partial stabilization output, are in `tests/integration/test_offline.py`.
+Run `./scripts/benchmark_pi_imu_timing.sh outputs/d2xx-matrix-fresh 25` from revision `5c9a6bd` to reproduce the isolated-process comparison. At the retained revision it compares inline and batched CSV recording. `EVS_IMU_CSV=inline` selects the baseline recorder for a single live command. The measured fault cases, including no partial stabilization output, are in `tests/integration/test_offline.py`.

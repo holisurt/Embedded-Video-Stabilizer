@@ -1,4 +1,4 @@
-# Phase 3C C03 three-axis offline CPU reference
+# Offline CPU XYZ reference (C03)
 
 **SYNTHETIC PASS.** Measured replay remains blocked pending a C02 calibration accepted through independent holdout. Retry A had adequate acquisition, tracking and excitation, with 0.932° RMS, 1.909° P95 and a 54 ms sensitivity interval reaching +40 ms. [C02 retry evidence](../reports/handoff/D3C-C02-TILTED15-RETRY-A-DIAGNOSIS.md)
 

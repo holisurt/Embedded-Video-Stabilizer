@@ -1,4 +1,4 @@
-# D3B-B04 experimental live roll protocol
+# Live roll-only demo
 
 For the approved native timing artifact and the current native GPU rollout, follow the [staged native GPU operator protocol](../reports/handoff/D3B-NATIVE-GPU-001.md). The older commands below retain their original scope and native motion restrictions.
 

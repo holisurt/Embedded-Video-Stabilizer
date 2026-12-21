@@ -25,6 +25,8 @@ run() {
 run "Configuration and calibration tests" python3 -m unittest discover -v -s tests/unit
 run "Host package and synthetic OpenCV warp tests" python3 -m unittest discover -v -s tests/integration
 
+run "Pre-rig endurance watchdog tests" python3 -m unittest discover -v -s archive/pre-rig-performance
+
 simulate() (
     set -e
     local_build_parent="$root/outputs/host-smoke"

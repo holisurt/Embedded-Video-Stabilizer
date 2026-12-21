@@ -10,7 +10,7 @@ import re
 import subprocess
 import tarfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 NAMES = {
     "camera.csv", "commands.csv", "console.log", "distributions.json", "failure.json", "gap-events.csv",
     "gc-windows.csv", "imu.csv", "imu-windows.csv", "report.json", "reliability.json",

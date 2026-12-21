@@ -10,7 +10,7 @@ import re
 import subprocess
 import tarfile
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BENCHMARK_REVISION = "daa69496e054c581aed22fd91ad74b085866f02b"
 HANDOFF_REVISION = "fffb8b6afcf6c6ccdb7f26e281807ea3f9fa3806"
 TEXT = {".md", ".toml", ".json", ".csv", ".log", ".txt"}

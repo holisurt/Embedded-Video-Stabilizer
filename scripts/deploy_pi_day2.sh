@@ -30,7 +30,9 @@ if [[ ! "$remote" =~ ^/[a-zA-Z0-9_./-]+/project16-day2/run\.[a-zA-Z0-9]+$ ]]; th
     exit 2
 fi
 printf 'Deploy %s to %s:%s\n' "$revision" "$endpoint" "$remote"
-git archive --format=tar "$revision" scripts configs src tests native model/systemc outputs/.gitkeep data/.gitkeep pyproject.toml | "${connector[@]}" "
+paths=(scripts configs src tests native model/systemc outputs/.gitkeep data/.gitkeep pyproject.toml
+       archive/pre-rig-performance archive/imu-timing)
+git archive --format=tar "$revision" "${paths[@]}" | "${connector[@]}" "
     set -e
     cd '$remote'
     tar -xf -
@@ -40,6 +42,7 @@ git archive --format=tar "$revision" scripts configs src tests native model/syst
     python3 -c 'import numpy, cv2, picamera2, libcamera, smbus2'
     PYTHONPATH=src python3 -m unittest discover -v -s tests/unit
     PYTHONPATH=src python3 -m unittest discover -v -s tests/integration
+    PYTHONPATH=src python3 -m unittest discover -v -s archive/pre-rig-performance
     ./scripts/build_pi_day2.sh '$build_flag'
 "
 printf 'Deployment directory: %s\n' "$remote"

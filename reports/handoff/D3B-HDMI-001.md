@@ -37,8 +37,8 @@ The results demonstrate a sender bottleneck independent of display, decoder and 
 A separate 600-frame host control used a 4 KiB pipe with the fast reader and ran at 30.002 offered FPS. It delivered all 600 complete frames, exactly 622,080,000 bytes and zero fragments or drops. The largest producer submit took 0.951 ms in that run. Host smoke passed 89 unit tests, 31 integration tests and SystemC. All four native CTests passed. Regenerated Phase 3A offline and B03 host CPU/EGL replays passed with 600 frames, zero CPU quaternion/warp coefficient deltas, 100% host GPU mask agreement and unchanged host image-rotation reduction of 43.278712% on that older Phase 3A clip.
 
 ```bash
-PYTHONPATH=src python3 scripts/benchmark_preview_pipe.py --frames 90 --pipe-bytes 4096
-PYTHONPATH=src python3 scripts/benchmark_preview_pipe.py --frames 90 --pipe-bytes 262144
+PYTHONPATH=src python3 archive/preview-pipe/benchmark_preview_pipe.py --frames 90 --pipe-bytes 4096
+PYTHONPATH=src python3 archive/preview-pipe/benchmark_preview_pipe.py --frames 90 --pipe-bytes 262144
 ```
 
 The FFplay invocation remains the same for the first Pi A/B comparison: SDL KMSDRM, fullscreen, no audio, raw BGRA at 960×270 with declared 30 Hz demux cadence, and the existing `setpts=0`. A host `showinfo` check returned PTS 0 for each of three distinct frames using that filter. The filter collapses the timestamp sequence; the rawvideo 30 Hz input argument does not restore presentation timestamps after the filter. Treat temporal smoothness as a separate hardware result. If complete pipe delivery passes but physical presentation remains uneven, review an explicit PTS-only follow-up as a separate experiment. [FFmpeg setpts documentation](https://ffmpeg.org/ffmpeg-filters.html#setpts_002c-asetpts) · [FFmpeg rawvideo documentation](https://ffmpeg.org/ffmpeg-formats.html#rawvideo)

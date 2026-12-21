@@ -1,4 +1,4 @@
-# Day 3 Prototype V1 roll protocol
+# Roll-only demo and calibration
 
 This release covers preflight, stationary gyro validation, camera orientation confirmation, provisional roll calibration, an independent evaluation recording and CPU offline comparison for cardboard Prototype V1. The operator owns physical work and the Technical Lead reviews each result before the next physical step. The software uses the Day 2++ IMU writer and the temporary-rig roll estimator and renderer. The historical 180° setting and old temporary-rig takes provide background evidence only.
 

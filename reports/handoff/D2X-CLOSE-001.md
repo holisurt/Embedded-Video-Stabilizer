@@ -76,11 +76,11 @@ Use a clean checkout and an already trusted SSH host key. The deploy script veri
 export PYTHONPATH=src EVS_I420_BACKEND=libyuv
 python3 -m embedded_video_stabilizer.hybrid --profile 720p encoder-marker outputs/demo-marker
 ./scripts/benchmark_pi_day2.sh demo-target 30 720p
-python3 scripts/reliability_pi_day2x.py cycles outputs/demo-cycles
-python3 scripts/reliability_pi_day2x.py sustain outputs/demo-endurance --seconds 900
+python3 archive/pre-rig-performance/reliability_pi_day2x.py cycles outputs/demo-cycles
+python3 archive/pre-rig-performance/reliability_pi_day2x.py sustain outputs/demo-endurance --seconds 900
 ```
 
-Run `./scripts/benchmark_pi_day2.sh demo-all 30` for all sizes. Commands to reproduce the host regression, algorithm screening and A/B tests are in [Day 2+ reproduction](../../docs/DAY2X.md).
+Run `./scripts/benchmark_pi_day2.sh demo-all 30` for all sizes. Commands to reproduce the host regression, algorithm screening and A/B tests are in [Day 2+ reproduction](../../archive/pre-rig-performance/README.md).
 
 ## Remaining engineering boundary
 
