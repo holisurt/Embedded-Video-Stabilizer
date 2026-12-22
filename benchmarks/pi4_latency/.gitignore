@@ -1,0 +1,18 @@
+# Keep experimental artifacts outside version control.
+__pycache__/
+*.pyc
+/build/
+/results/
+/workspace/
+*.mp4
+*.h264
+*.ts
+*.bgra
+*.mask
+*.bin
+*.csv
+*.log
+*.zip
+*.tar
+*.tar.gz
+*.so

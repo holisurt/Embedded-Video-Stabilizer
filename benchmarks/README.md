@@ -13,3 +13,7 @@ Use identical source video and frame IDs for raw, OpenCV feature-based and gyros
 | Crop and distortion | Report retained source area as a fraction of original area, invalid area and relevant geometric distortion. Inspect parallax, wobble and lost field of view. |
 
 Archive commands, configuration, workload ID, resolution, FPS, duration, hardware, OS, software/Git versions and measurement method. Report verified GPU renderer, hardware encoder and throttle evidence for each relevant Pi workload. Separate laptop, simulation and Pi measurements. Gyro RMS is a sensor diagnostic. Keep raw logs and test media local and attach sanitized summaries to the report.
+
+## Pi 4 latency experiment source
+
+See the [latency experiment archive](pi4_latency/) for component benchmarks, integration patch tools, verification scripts and replay profiling. These are historical operator recipes, not changes to the default runtime.

@@ -208,3 +208,7 @@ PASS — 27 Python tests plus SystemC, complete three-scenario 720p30 demo, six 
 ## Public runtime documentation · 2026-12-21 (ICT)
 
 - Updated experimental demo scope and release evidence. Checked documentation links and shell command syntax. The public runbook retains the C01 and replay checksums and the Pi receiver, sender and rollback commands.
+
+## Pi 4 latency optimization experiment source · 2026-12-22 (ICT)
+
+- Archived 19 available latency experiment families, including the pending EXP05C3C1 profiler, under [benchmarks/pi4_latency](benchmarks/pi4_latency/). The production runtime is unchanged. Raw inputs and generated outputs remain outside Git. Historical source limitations are documented. This publication did not rerun Pi hardware or verify new results. [Source handoff](reports/handoff/PI4-LATENCY-EXPERIMENT-SOURCE.md)
