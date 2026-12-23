@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <string>
 #include <thread>
+#include <vector>
 
 struct evs_warp {
     EGLDisplay display = EGL_NO_DISPLAY;
@@ -31,9 +32,30 @@ struct evs_warp {
     std::string renderer;
     std::string graphics_info;
     bool current = false;
+    struct DirectTarget { EGLImageKHR image=EGL_NO_IMAGE_KHR; GLuint texture=0, fbo=0; };
+    std::vector<DirectTarget> direct_targets;
+    PFNEGLDESTROYIMAGEKHRPROC direct_destroy=nullptr;
+    GLuint direct_mask=0, direct_program=0, count_program=0, count_texture=0, count_fbo=0;
+    GLint direct_transform=-1, panel_x=-1;
+    bool direct_paired=false;
+    GLuint raw_panel_texture=0, raw_panel_program=0;
+    int count_w=0,count_h=0;
+    std::vector<uint8_t> count_bytes;
 
     ~evs_warp() {
         if (current) {
+            glDeleteProgram(raw_panel_program);
+            glDeleteTextures(1,&raw_panel_texture);
+            glDeleteProgram(direct_program);
+            glDeleteProgram(count_program);
+            glDeleteFramebuffers(1,&count_fbo);
+            glDeleteTextures(1,&count_texture);
+            glDeleteTextures(1,&direct_mask);
+            for (auto &t : direct_targets) {
+                glDeleteFramebuffers(1,&t.fbo);
+                glDeleteTextures(1,&t.texture);
+                if (t.image != EGL_NO_IMAGE_KHR && direct_destroy) direct_destroy(display,t.image);
+            }
 #ifdef EVS_PBO_EXPERIMENT
             glDeleteBuffers(1, &pixel_pack);
 #endif
@@ -497,3 +519,5 @@ extern "C" int evs_pbo_ring_probe(evs_warp *ctx, int depth, int count, uint64_t 
     }
 }
 #endif
+
+#include "direct_impl.hpp"

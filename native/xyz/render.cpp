@@ -1,4 +1,8 @@
 #include "render.hpp"
+#include "direct_api.h"
+#include "dmabuf_encoder.hpp"
+#include <cstdlib>
+#include <memory>
 #include "raw_crop.hpp"
 #include "warp.h"
 
@@ -66,6 +70,20 @@ public:
         }
         cv::compare(mask, 0, invalid_, cv::CMP_EQ);
         output.setTo(cv::Scalar::all(0), invalid_);
+    }
+    void init_direct(const std::vector<int> &fds, int stride, bool paired) {
+        char error[1024]{};
+        if (!gpu_ || exp_b2b_init(gpu_.get(), static_cast<unsigned>(fds.size()), fds.data(), stride, paired, error, sizeof(error)) != EVS_OK)
+            throw std::runtime_error(std::string("GPU direct init: ")+error);
+    }
+    exp_b2b_stats direct(const cv::Mat &input, const Mat3 &inverse, unsigned slot, const cv::Mat &raw_panel) {
+        const auto support = rectifier_.mask(inverse);
+        exp_b2b_stats s{};
+        char error[1024]{};
+        if (exp_b2b_render(gpu_.get(), slot, input.data, static_cast<int>(input.step), inverse.val,
+                           support.data, static_cast<int>(support.step), raw_panel.data, raw_panel.empty()?0:static_cast<int>(raw_panel.step), &s, error, sizeof(error)) != EVS_OK)
+            throw std::runtime_error(std::string("GPU direct render: ")+error);
+        return s;
     }
 private:
     const Rectifier &rectifier_;
@@ -230,8 +248,50 @@ void RenderLane::run() {
         valid = output_file(config_.output / "valid.mask", true);
     }
     const auto file = config_.output / (config_.udp.empty() ? "stabilized.mp4" : "sent.ts");
-    Pipe encoder(encoder_command(output_width, config_.hardware, file, config_.udp),
+    const char *exp_env = std::getenv("EVS_EXP05C1B1");
+    const bool exp_direct = exp_env && std::string(exp_env) == "1";
+    const char *b2b_env = std::getenv("EVS_EXP05C1B2B");
+    const bool b2b = b2b_env && std::string(b2b_env) == "1";
+    const char *audit_env=std::getenv("EVS_NICAM_AUDIT");
+    const bool audit=audit_env && std::string(audit_env)=="1";
+    if (b2b && (!exp_direct || config_.backend != "v3d"))
+        throw std::runtime_error("DEMO04 direct requires V3D and V4L2 DMA-BUF encoder");
+    if(exp_direct && (config_.stamp || config_.dump))
+        throw std::runtime_error("DEMO04 requires --stamp no --dump no; audit uses SHA256, not full dumps");
+    if(audit && (!exp_direct || !config_.udp.empty()))
+        throw std::runtime_error("DEMO04 hash audit requires offline DMA-BUF path");
+    std::ofstream direct_csv;
+    std::unique_ptr<Pipe> encoder, mux;
+    std::unique_ptr<exp05c1b1::Encoder> direct_encoder;
+    if (exp_direct) {
+        if (!config_.hardware)
+            throw std::runtime_error("DEMO04 requires hardware encoder");
+        if(!config_.udp.empty()){
+            if(file.string().find_first_of("|[]\\'")!=std::string::npos)
+                throw std::runtime_error("Invalid tee path");
+            const std::string fmt="[f=mpegts:flush_packets=1:max_delay=0:mpegts_flags=+resend_headers]";
+            // The hardware encoder already produced H.264; FFmpeg only packetizes it.
+            std::vector<std::string> cmd{"ffmpeg","-nostdin","-hide_banner","-loglevel","warning","-n",
+                "-fflags","+genpts","-f","h264","-framerate","30","-probesize","32768","-analyzeduration","100000",
+                "-i","pipe:0","-map","0:v:0","-an","-c:v","copy",
+                "-bsf:v","setts=pts=N:dts=N:duration=1:time_base=1/30","-f","tee",fmt+config_.udp+"|"+fmt+file.string()};
+            mux=std::make_unique<Pipe>(cmd,Pipe::Direction::write,config_.output/"mux.log");
+        }
+        std::function<void(const uint8_t*,size_t)> sink;
+        if(mux) sink=[&](const uint8_t* data,size_t n){mux->write(data,n);};
+        direct_encoder = std::make_unique<exp05c1b1::Encoder>(config_.output, output_width, height,
+                                                           [] { return now_ns(); }, !b2b || audit, sink, audit);
+        if (b2b) {
+            if (direct_encoder->raw_pitch() != static_cast<unsigned>(output_width*4) || direct_encoder->raw_size() != static_cast<unsigned>(output_width*height*4))
+                throw std::runtime_error("B2B requires exact validated stride and sizeimage");
+            warper.init_direct(direct_encoder->raw_fds(), static_cast<int>(direct_encoder->raw_pitch()), config_.paired);
+            direct_csv = output_file(config_.output/"gpu_direct.csv");
+            direct_csv << "output_index,frame_id,slot,input_upload_ns,mask_upload_ns,draw_ns,gpu_finish_ns,count_ns,audit_read_ns,valid_pixels,ready_ns\n";
+        }
+    } else {
+        encoder = std::make_unique<Pipe>(encoder_command(output_width, config_.hardware, file, config_.udp),
                  Pipe::Direction::write, config_.output/"encoder.log", config_.output/"encoder-progress.txt");
+    }
     const Mat3 paired_crop = center_zoom(paired_crop_zoom);
     std::optional<RawCrop> raw_crop;
     if (config_.paired)
@@ -239,6 +299,7 @@ void RenderLane::run() {
     {
         std::lock_guard lock(mutex_);
         stats_.renderer = warper.renderer();
+        if(exp_direct)stats_.renderer += b2b ? " / DEMO04 GPU-to-DMA-BUF" : " / DEMO04 BGR4 copy";
         started_ = true;
         changed_.notify_all();
     }
@@ -269,6 +330,30 @@ void RenderLane::run() {
             // Crop in the framed output coordinates, then sample the input once.
             forward = config_.paired ? paired_crop * decision.forward : decision.forward;
             const auto inverse = forward.inv();
+            if (b2b) {
+                cv::Mat raw_panel;
+                if(config_.paired){raw_panel=canvas(cv::Rect(0,0,width,height));raw_crop->apply(frame.rectified,raw_panel);}
+                exp_b2b_stats s{};
+                unsigned slot = 0;
+                Ns ready = 0, audit_ns = 0;
+                submitted = direct_encoder->write_gpu(stats_.submitted, [&](unsigned i,int fd,const void* mapped,unsigned stride) {
+                    slot = i;
+                    s = warper.direct(frame.rectified, inverse, i, raw_panel);
+                    valid_pixels = static_cast<int>(s.valid_pixels);
+                    timing.upload_submit_ns = s.input_upload_ns;
+                    timing.draw_submit_ns = s.draw_ns;
+                    // readback_ns refers to full image readback. Compact count is logged separately.
+                    timing.readback_ns = 0;
+                    if(bool(mapped)!=audit)throw std::runtime_error("Unexpected CPU mapping in direct path");
+                    ready = now_ns();
+                });
+                warp_ns = ready-render_start; // includes slot acquisition, CPU support mask, GPU and compact count (audit if enabled)
+                pipe_ns = submitted-ready; // actual QBUF and lock wait; not a raw pipe
+                direct_csv << stats_.submitted << ',' << frame.id << ',' << slot << ',' << s.input_upload_ns << ','
+                    << s.mask_upload_ns << ',' << s.draw_ns << ',' << s.gpu_finish_ns << ',' << s.count_ns << ','
+                    << audit_ns << ',' << valid_pixels << ',' << ready << '\n';
+                if (!direct_csv) throw std::runtime_error("B2B GPU CSV write failed");
+            } else {
             warper.apply(frame.rectified, inverse, frame.id, output, mask, timing);
             valid_pixels = cv::countNonZero(mask);
             const Ns warped = now_ns();
@@ -281,20 +366,28 @@ void RenderLane::run() {
             if (config_.paired) {
                 auto raw = canvas(cv::Rect(0, 0, width, height));
                 raw_crop->apply(frame.rectified, raw);
-                stamp(raw, "RAW / SAME CROP", frame.id);
+                if(!exp_direct) stamp(raw, "RAW / SAME CROP", frame.id);
             }
             auto stabilized = canvas(cv::Rect(output_width-width, 0, width, height));
             output.copyTo(stabilized);
-            if (config_.stamp || config_.paired)
+            if (!exp_direct && (config_.stamp || config_.paired))
                 stamp(stabilized, "XYZ / STABILIZED", frame.id);
             const Ns composed = now_ns();
             compose_ns = composed-compose_start;
-            convert(canvas, i420, config_.i420);
-            const Ns converted = now_ns();
-            i420_ns = converted-composed;
-            encoder.write(i420.data, i420.total());
-            submitted = now_ns();
-            pipe_ns = submitted-converted;
+            if (direct_encoder) {
+                // Keep the exact original CPU canvas, including validity mask.
+                // No extra GPU rendering or upload. Return actual QBUF timestamp.
+                submitted = direct_encoder->write(canvas.data, canvas.step[0], stats_.submitted);
+                pipe_ns = submitted-composed; // candidate: slot wait + BGRA->RGBA copy + QBUF, not a pipe
+            } else {
+                convert(canvas, i420, config_.i420);
+                const Ns converted = now_ns();
+                i420_ns = converted-composed;
+                encoder->write(i420.data, i420.total());
+                submitted = now_ns();
+                pipe_ns = submitted-converted;
+            }
+            } // original CPU readback / copy branch
         } else if (decision.status == "invalid") {
             ++stats_.invalid;
         } else {
@@ -321,12 +414,14 @@ void RenderLane::run() {
         }
         ledger << ',' << queue_depth << '\n';
     }
+    if (b2b) { direct_csv.close(); if (!direct_csv) throw std::runtime_error("B2B GPU CSV flush failed"); }
     ledger.close();
     if (config_.dump) {
         pixels.close();
         valid.close();
     }
-    encoder.finish();
+    if (direct_encoder) {direct_encoder->finish(); if(mux)mux->finish();}
+    else encoder->finish();
     if (!stats_.submitted)
         throw std::runtime_error("No supported frames were submitted");
 }
